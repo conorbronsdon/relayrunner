@@ -1908,9 +1908,12 @@ export const evaluation = sqliteTable(
     workflowPath: text("workflow_path").notNull(),
     workflowName: text("workflow_name"),
     // The hosted provider being evaluated, the size asked for in vCPUs, and the label that gets it.
+    // A machine's evaluation has provider `machine`, the machine's cores, and an empty label: its
+    // jobs get a route label from the Router instead (src/reports/evaluations.ts).
     provider: text("provider").notNull(),
     vcpus: integer("vcpus").notNull(),
     label: text("label").notNull(),
+    machineId: text("machine_id").references(() => machine.id, { onDelete: "set null" }),
     // The branch the workflow was dispatched on.
     ref: text("ref").notNull(),
     // How many attempts to run, one after another.
