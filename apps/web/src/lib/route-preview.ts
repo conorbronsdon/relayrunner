@@ -1,7 +1,7 @@
 import { heldText } from "@relayrunner/activity";
 import { isFreeMinutesProvider, RUNNER_LABELS, type RunnerStep } from "@relayrunner/runner-order";
 import { hasQuota, type AccountUsage } from "./actions-usage.ts";
-import { counted, type FreeMinutesByProvider } from "./free-minutes.ts";
+import { allowanceName, counted, type FreeMinutesByProvider } from "./free-minutes.ts";
 import { capacity } from "./capacity.ts";
 import type { Machine } from "./machines.ts";
 import { fullText } from "./route-walk.ts";
@@ -136,16 +136,17 @@ export function previewRoute(
     } else if (isFreeMinutesProvider(step.key) && "limit" in step && step.limit) {
       const count = free[step.key];
       const label = RUNNER_LABELS[step.key];
+      const name = allowanceName(step.key);
       if (!counted(count))
-        reason = `${label}'s free minutes aren't counted yet, so ${label} takes it`;
+        reason = `${label}'s ${name} ${step.key === "boat" ? "isn't" : "aren't"} counted yet, so ${label} takes it`;
       else {
         const check = minutesVerdict(count, step.limit.percent);
         takes = check.takes;
         reason = check.past
-          ? `Used ${check.percent}% of the free minutes, past the ${step.limit.percent}% limit`
+          ? `Used ${check.percent}% of the ${name}, past the ${step.limit.percent}% limit`
           : check.runwayShort
-            ? `Used ${check.percent}% of the free minutes, under 2 hours of use left`
-            : `Used ${check.percent}% of the free minutes, under the ${step.limit.percent}% limit`;
+            ? `Used ${check.percent}% of the ${name}, under 2 hours of use left`
+            : `Used ${check.percent}% of the ${name}, under the ${step.limit.percent}% limit`;
       }
     } else if (
       step.key === "blacksmith" &&
@@ -155,9 +156,12 @@ export function previewRoute(
       reason = "Past the free minutes, so Blacksmith bills each minute";
     }
     // Groundbox would hold the job: the Router passes it on (apps/api/src/providers/groundbox-account.ts).
-    if (takes && step.key === "groundbox" && free.groundbox?.held) {
+    // Groundbox would hold the job, or Boat wouldn't start it: the Router passes it on
+    // (apps/api/src/providers/groundbox-account.ts, boat-limits.ts).
+    const held = step.key === "groundbox" || step.key === "boat" ? free[step.key]?.held : undefined;
+    if (takes && held) {
       takes = false;
-      reason = heldText("Groundbox", { reason: free.groundbox.held });
+      reason = heldText(RUNNER_LABELS[step.key], { reason: held });
     }
     if (takes) {
       next = { title, why: skipped.length ? skipped.join(" · ") : reason };

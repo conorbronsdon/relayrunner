@@ -59,10 +59,16 @@ import {
   unreachableText,
 } from "@/lib/spend-caps";
 import {
+  allowanceAmount,
+  allowanceName,
+  allowanceTitle,
+  allowanceTotal,
   counted,
   type FreeMinutes,
   type FreeMinutesByProvider,
+  includedUsd,
   noFreeMinutes,
+  planName,
 } from "@/lib/free-minutes";
 import { AppError } from "@relayrunner/errors";
 import type { Machine } from "@/lib/machines";
@@ -495,7 +501,7 @@ function StepCard({
             )}
             {isFreeMinutesProvider(step.key) && !limit && free?.reason === "not_connected" && (
               <p className="text-xs text-muted-foreground">
-                Stop at its {FREE_MINUTES[step.key].toLocaleString("en-US")} free minutes:{" "}
+                Stop at its {allowanceTotal(step.key, free)}:{" "}
                 <Link to="/settings/providers" className="text-go hover:text-go-hover">
                   connect {label}
                 </Link>
@@ -519,7 +525,8 @@ function StepCard({
                 canAlways
                 onChange={onChange}
               />
-            ) : (step.key === "blacksmith" || step.key === "groundbox") && editable ? (
+            ) : (step.key === "blacksmith" || step.key === "groundbox" || step.key === "boat") &&
+              editable ? (
               <FreeMinutesRule step={step} free={free} canLimit canOther onChange={onChange} />
             ) : step.key !== "machine" &&
               step.key !== "github" &&
@@ -867,35 +874,36 @@ function FreeMinutesRule({
   const { key } = step;
   const label = RUNNER_LABELS[key];
   const connected = free && free.reason !== "not_connected";
-  const quota = (free?.quotaMinutes ?? FREE_MINUTES[key]).toLocaleString("en-US");
+  const quotaMinutes = free?.quotaMinutes ?? FREE_MINUTES[key];
+  const quota = allowanceAmount(key, quotaMinutes, free);
+  const title = allowanceTitle(key);
+  const name = allowanceName(key);
   return (
     <RuleMenu trigger={capText(step, [], { [key]: free })} label={label}>
       {noFreeMinutes(free) ? (
         <BlockedChoice
-          title="Free minutes"
-          blocked={`${planName(key, free)} has no free minutes to track.`}
+          title={title}
+          blocked={`${planName(key, free)} has no ${name} to track.`}
           setUp={null}
         />
       ) : connected || step.limit ? (
         <LimitChoice
           on={!!step.limit}
-          title="Free minutes"
+          title={title}
           disabled={!canLimit}
           value={step.limit?.percent ?? DEFAULT_LIMIT_PERCENT}
           min={1}
           max={100}
           suffix="%"
-          note={`of ${quota} free min`}
-          inputLabel={`Limit, percent of ${label}'s free minutes`}
+          note={key === "boat" ? `of ${quota} included` : `of ${quota} free min`}
+          inputLabel={`Limit, percent of ${label}'s ${name}`}
           onPick={(percent) => onChange({ key, limit: { percent } })}
         />
       ) : (
         <BlockedChoice
-          title={`Free minutes (${quota})`}
+          title={`${title} (${quota})`}
           blocked={
-            free
-              ? `Connect ${label} to count its free minutes.`
-              : `${label}'s free minutes couldn't be read.`
+            free ? `Connect ${label} to count its ${name}.` : `${label}'s ${name} couldn't be read.`
           }
           setUp={free ? "/settings/providers" : null}
         />
@@ -929,6 +937,12 @@ type UsageBar = {
   /** What the minutes are, for screen readers, and how the caption counts them. */
   kind: string;
   unit: string;
+  /** How the caption writes an amount, when not as minutes (Boat's, in dollars). */
+  format?: (minutes: number) => string;
+  /** When the quota resets, when it isn't the next calendar month (Boat's billing period). */
+  resetsAt?: string | null;
+  /** More to say after the cap, such as Boat's wallet. */
+  extra?: string | null;
 };
 
 const accountBar = (account: AccountUsage, many: boolean): UsageBar => ({
@@ -948,6 +962,7 @@ function UsageBars({ bars, percent }: { bars: UsageBar[]; percent: number }) {
     <div className="grid gap-2.5 pr-4 pb-3 pl-11">
       {bars.map((bar) => {
         const used = Math.floor((bar.usedMinutes / bar.quotaMinutes) * 100);
+        const format = bar.format ?? minutes;
         const marks = barMarks(
           bar.usedMinutes,
           (bar.quotaMinutes * percent) / 100,
@@ -974,9 +989,10 @@ function UsageBars({ bars, percent }: { bars: UsageBar[]; percent: number }) {
             </div>
             <p className="text-xs text-muted-foreground">
               {bar.who && `${bar.who} · `}
-              {Math.round(bar.usedMinutes).toLocaleString("en-US")} of{" "}
-              {bar.quotaMinutes.toLocaleString("en-US")} {bar.unit} · cap{" "}
-              {minutes((bar.quotaMinutes * percent) / 100)} · resets {nextCycle(bar.cycleStart)}
+              {format(bar.usedMinutes)} of {format(bar.quotaMinutes)} {bar.unit} · cap{" "}
+              {format((bar.quotaMinutes * percent) / 100)}
+              {bar.extra && ` · ${bar.extra}`} · resets{" "}
+              {bar.resetsAt ? utcShortDate(bar.resetsAt) : nextCycle(bar.cycleStart)}
             </p>
           </div>
         );
@@ -1077,8 +1093,15 @@ function FreeMinutesUsage({
               usedMinutes: free.usedMinutes,
               quotaMinutes: free.quotaMinutes,
               cycleStart: free.cycleStart,
-              kind: "free minutes",
-              unit: "free min",
+              ...(provider === "boat"
+                ? {
+                    kind: "included VM time",
+                    unit: "included",
+                    format: (n: number) => includedUsd(n, free),
+                    resetsAt: free.resetsAt,
+                    extra: free.balanceUsd != null ? `${usd(free.balanceUsd)} in wallet` : null,
+                  }
+                : { kind: "free minutes", unit: "free min" }),
             },
           ]}
           percent={percent}
@@ -1110,21 +1133,24 @@ function freeMinutesWarning(
   free: FreeMinutes | null,
 ): { text: string; setUp: string | null } | null {
   const label = RUNNER_LABELS[provider];
+  const name = allowanceName(provider);
+  // "Its free minutes aren't counted", "its included VM time isn't".
+  const notCounted = provider === "boat" ? "isn't counted" : "aren't counted";
   const takesAll = `so ${label} takes every job until then.`;
-  if (!free) return { text: `${label}'s free minutes couldn't be read.`, setUp: null };
+  if (!free) return { text: `${label}'s ${name} couldn't be read.`, setUp: null };
   switch (free.reason) {
     case null:
       return null;
     case "not_connected":
       return {
-        text: `${label} isn't connected, so its free minutes aren't counted and ${label} takes every job.`,
+        text: `${label} isn't connected, so its ${name} ${notCounted} and ${label} takes every job.`,
         setUp: `Connect ${label}`,
       };
     case "not_synced":
       return { text: `The first ${label} sync runs within the hour, ${takesAll}`, setUp: null };
     case "token_rejected":
       return {
-        text: `${label} stopped accepting the token, so its free minutes aren't counted and ${label} takes every job.`,
+        text: `${label} stopped accepting the ${provider === "boat" ? "connection" : "token"}, so its ${name} ${notCounted} and ${label} takes every job.`,
         setUp: "Paste a new one",
       };
     case "sync_failed":
@@ -1140,20 +1166,14 @@ function freeMinutesWarning(
     case "no_free_minutes": {
       const credit =
         free.balanceUsd != null && free.balanceUsd > 0
-          ? ` bills from its ${usd(free.balanceUsd)} of credit, so there are no free minutes to track.`
-          : " has no free minutes to track.";
+          ? ` bills from its ${usd(free.balanceUsd)} of credit, so there's no ${name} to track.`
+          : ` has no ${name} to track.`;
       return {
         text: `${planName(provider, free)}${credit} Set a monthly spend cap to cap ${label}'s usage here.`,
         setUp: null,
       };
     }
   }
-}
-
-/** "Groundbox's sponsored plan", or "Groundbox's plan" when the plan wasn't given. */
-function planName(provider: FreeMinutesProvider, free: FreeMinutes | null) {
-  const plan = free?.plan?.trim();
-  return `${RUNNER_LABELS[provider]}'s ${plan ? `${plan} ` : ""}plan`;
 }
 
 function nextCycle(cycleStart: string) {
