@@ -608,10 +608,13 @@ const NUMBER_INPUT =
 function RuleMenu({
   trigger,
   label,
+  resets = "the month resets",
   children,
 }: {
   trigger: string;
   label: string;
+  /** When a reached cap lets jobs back in. */
+  resets?: string;
   children: ReactNode;
 }) {
   return (
@@ -626,7 +629,7 @@ function RuleMenu({
         <div className="grid gap-0.5 px-2 pt-1.5 pb-2">
           <p className="text-sm font-semibold">Spend cap</p>
           <p className="text-xs text-muted-foreground">
-            Once {label} reaches its cap, jobs go to the next step until the month resets.
+            Once {label} reaches its cap, jobs go to the next step until {resets}.
           </p>
         </div>
         <div role="radiogroup" aria-label={`${label} spend cap`} className="grid">
@@ -879,7 +882,11 @@ function FreeMinutesRule({
   const title = allowanceTitle(key);
   const name = allowanceName(key);
   return (
-    <RuleMenu trigger={capText(step, [], { [key]: free })} label={label}>
+    <RuleMenu
+      trigger={capText(step, [], { [key]: free })}
+      label={label}
+      resets={key === "boat" ? "it resets" : undefined}
+    >
       {noFreeMinutes(free) ? (
         <BlockedChoice
           title={title}
@@ -895,7 +902,7 @@ function FreeMinutesRule({
           min={1}
           max={100}
           suffix="%"
-          note={key === "boat" ? `of ${quota} included` : `of ${quota} free min`}
+          note={key === "boat" ? `of ${quota}` : `of ${quota} free min`}
           inputLabel={`Limit, percent of ${label}'s ${name}`}
           onPick={(percent) => onChange({ key, limit: { percent } })}
         />
@@ -1096,7 +1103,7 @@ function FreeMinutesUsage({
               ...(provider === "boat"
                 ? {
                     kind: "included VM time",
-                    unit: "included",
+                    unit: "used",
                     format: (n: number) => includedUsd(n, free),
                     resetsAt: free.resetsAt,
                     extra: free.balanceUsd != null ? `${usd(free.balanceUsd)} in wallet` : null,

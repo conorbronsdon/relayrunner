@@ -46,7 +46,7 @@ function minutesCap(
   // Boat's included VM time reads in dollars: "$16 of VM time".
   if (step.key === "boat") {
     const quota = quotaOf(step, accounts, free)!;
-    return `${includedUsd((quota * percent) / 100, free.boat).replace(/\.00$/, "")} of VM time`;
+    return `${includedUsd((quota * percent) / 100, free.boat)} of VM time`;
   }
   const quotas =
     step.key === "github"

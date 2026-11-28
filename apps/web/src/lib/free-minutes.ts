@@ -60,8 +60,14 @@ export const allowanceName = (provider: FreeMinutesProvider) =>
 export const allowanceTitle = (provider: FreeMinutesProvider) =>
   provider === "boat" ? "Included VM time" : "Free minutes";
 
+/** "$20", or "$10.92" when there are cents. */
 const dollars = (n: number) =>
-  n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
+  n.toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: Math.abs(n - Math.round(n)) < 0.005 ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
 
 /** A dollar amount of Boat's included time, from its minutes: "$18.40". */
 export function includedUsd(minutes: number, free?: FreeMinutes | null) {
