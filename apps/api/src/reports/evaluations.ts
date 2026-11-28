@@ -599,7 +599,8 @@ export async function evaluationRunner(
   { waitMs = RUN_ID_WAIT_MS, pollMs = RUN_ID_POLL_MS, sleep = defaultSleep } = {},
 ): Promise<EvaluationPick | null> {
   const deadline = Date.now() + waitMs;
-  for (;;) {
+  // The evaluation that has this run, or undefined when none has it yet.
+  const byRun = async (): Promise<EvaluationPick | null | undefined> => {
     const row = await db
       .select({
         id: table.id,
@@ -611,16 +612,19 @@ export async function evaluationRunner(
       .from(table)
       .where(and(eq(table.repositoryId, repositoryId), eq(table.runId, context.runId)))
       .get();
-    if (row) {
-      if (row.state !== "running") return null;
-      if (row.provider === MACHINE)
-        return row.machineId
-          ? { evaluationId: row.id, provider: MACHINE, machineId: row.machineId }
-          : null;
-      return isEvaluable(row.provider)
-        ? { evaluationId: row.id, provider: row.provider, label: row.label }
+    if (!row) return undefined;
+    if (row.state !== "running") return null;
+    if (row.provider === MACHINE)
+      return row.machineId
+        ? { evaluationId: row.id, provider: MACHINE, machineId: row.machineId }
         : null;
-    }
+    return isEvaluable(row.provider)
+      ? { evaluationId: row.id, provider: row.provider, label: row.label }
+      : null;
+  };
+  for (;;) {
+    const found = await byRun();
+    if (found !== undefined) return found;
     if (context.sha && context.workflowPath && context.runAttempt === 1) {
       const adopted = await adoptPushRun(
         db,
@@ -633,6 +637,10 @@ export async function evaluationRunner(
         return { evaluationId: adopted.id, provider: MACHINE, machineId: adopted.machineId };
       if (adopted && isEvaluable(adopted.provider))
         return { evaluationId: adopted.id, provider: adopted.provider, label: adopted.label };
+      // A run's relay jobs ask at once: another of them can adopt the run between the lookup
+      // above and this job's try, so look again before routing it as usual.
+      const now = await byRun();
+      if (now !== undefined) return now;
     }
     if (!startedByApp(context) || !context.workflowPath || Date.now() >= deadline) return null;
     const waiting = await db
