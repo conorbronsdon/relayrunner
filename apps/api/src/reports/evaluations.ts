@@ -19,6 +19,13 @@
 // be evaluated, and the dashboard shows what to add. An evaluation whose workflow lacks
 // workflow_dispatch waits, and the next push that runs the workflow dispatches it again
 // (resumeWaitingEvaluations).
+//
+// A repo that doesn't route the workflow on its default branch is evaluated on a branch instead:
+// `relayrunner benchmark` commits the relay jobs and a push trigger for that branch, starts the
+// evaluation with the branch and commit, then pushes. Step 1 then waits for that push's run
+// rather than dispatching, and adopts it as attempt 1 from whichever comes first: the run's
+// `requested` event (resumeWaitingEvaluations), its first relay job (evaluationRunner), or GitHub's
+// run list when it started before the evaluation (startEvaluation). Steps 2 to 4 are the same.
 
 import { billedMinutes, rateFor, runnerClass } from "./runner-rates.ts";
 import { inWorkspace, PICK } from "./job-sql.ts";
@@ -37,7 +44,13 @@ import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, desc, eq, gte, inArray, isNull, lt, notInArray, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { cancelRun, dispatchWorkflow, findDispatchedRun, rerunRun } from "../github/actions-api.ts";
+import {
+  cancelRun,
+  dispatchWorkflow,
+  findDispatchedRun,
+  findPushRun,
+  rerunRun,
+} from "../github/actions-api.ts";
 import { appInstallationToken } from "../github/github-app.ts";
 import { repoDefaultBranch, userCanReadRepo } from "../github/repos-api.ts";
 import { inWorkspace as machineInWorkspace } from "../machines/machines.ts";
@@ -90,9 +103,12 @@ export interface EvaluationWorkflow {
   path: string;
   /** Runs in the last BASELINE_DAYS, first attempts only. */
   runs: number;
-  /** Passing runs on the default branch in that time, which the baseline is made of. */
+  /**
+   * Passing runs in that time that the baseline is made of: on the default branch, or from pull
+   * requests when none ran there (BaselineFrom).
+   */
   baselineRuns: number;
-  /** The median passing default-branch run, start to finish, or null with none. */
+  /** The median baseline run, start to finish, or null with none. */
   medianMs: number | null;
   /** Whether any of its runs had a relay job, so an evaluation can steer its jobs. */
   /** Whether its jobs go through a relay; null while the run history is still importing. */
@@ -117,6 +133,7 @@ export async function evaluationWorkflows(
     path: string;
     runs: number;
     baseline_runs: number;
+    pull_request_runs: number;
     dispatched: number;
     relayed: number;
     private: number | null;
@@ -126,6 +143,7 @@ export async function evaluationWorkflows(
       sum(${runs.runAttempt} = 1) as runs,
       sum(${runs.conclusion} = 'success' and ${runs.headBranch} = ${runs.defaultBranch}
         and ${runs.event} <> 'workflow_dispatch') as baseline_runs,
+      sum(${runs.conclusion} = 'success' and ${runs.event} = 'pull_request') as pull_request_runs,
       max(${runs.event} = 'workflow_dispatch') as dispatched,
       max(exists (select 1 from ${jobs} where ${jobs.runId} = ${runs.id}
         and ${jobs.runAttempt} = ${runs.runAttempt} and ${PICK})) as relayed,
@@ -137,7 +155,7 @@ export async function evaluationWorkflows(
     group by ${runs.repositoryId}, ${runs.workflowPath}`);
   const medians = await Promise.all(
     rows.map((row) =>
-      baselineSpans(db, workspaceId, row.repository_id, row.path, now).then((spans) =>
+      baselineSpans(db, workspaceId, row.repository_id, row.path, now).then(({ spans }) =>
         median(spans.map((span) => span.ms)),
       ),
     ),
@@ -149,7 +167,7 @@ export async function evaluationWorkflows(
       workflow: row.workflow,
       path: row.path,
       runs: Number(row.runs),
-      baselineRuns: Number(row.baseline_runs),
+      baselineRuns: Number(row.baseline_runs) || Number(row.pull_request_runs),
       medianMs: medians[i] ?? null,
       relayed: Boolean(row.relayed),
       dispatched: Boolean(row.dispatched),
@@ -172,6 +190,11 @@ export interface StartRequest {
   workflowName?: string | null;
   /** The machine to run on, with provider MACHINE: one the starter connected themselves. */
   machineId?: string | null;
+  /**
+   * A branch and the commit about to be pushed to it, from `relayrunner benchmark`: attempt 1 is
+   * that push's run instead of a dispatch on the default branch.
+   */
+  push?: { branch: string; sha: string };
 }
 
 /**
@@ -203,6 +226,7 @@ export async function startEvaluation(env: Env, db: Db, request: StartRequest) {
   if (!repo) throw new AppError("NOT_FOUND", { message: "RelayRunner can't see that repo." });
   // Anyone who can open a pull request could run code on a machine through a public repo.
   if (onMachine && !repo.private) throw new AppError("EVALUATION_MACHINE_PUBLIC_REPO");
+  await expirePushWaits(db, request.repositoryId, request.workflowPath);
   const active = await db
     .select({ id: table.id })
     .from(table)
@@ -218,7 +242,7 @@ export async function startEvaluation(env: Env, db: Db, request: StartRequest) {
 
   const token = await appInstallationToken(env, request.installationId);
   const machine = onMachine ? await evaluatedMachine(env, db, request, token, repo.fullName) : null;
-  const ref = await repoDefaultBranch(token, repo.fullName);
+  const ref = request.push?.branch ?? (await repoDefaultBranch(token, repo.fullName));
   const latestName = await db
     .select({ name: runs.workflowName })
     .from(runs)
@@ -241,13 +265,15 @@ export async function startEvaluation(env: Env, db: Db, request: StartRequest) {
     label,
     machineId: machine?.id ?? null,
     ref,
+    headSha: request.push?.sha ?? null,
     runs: EVALUATION_RUNS,
-    state: "dispatching",
+    state: request.push ? "waiting" : "dispatching",
     startedById: request.userId,
   });
   await enqueueOperatorPing({ kind: "evaluation", evaluationId: id });
 
-  await dispatch(env, db, id);
+  if (request.push) await lookForPushRun(env, db, id);
+  else await dispatch(env, db, id);
   return id;
 }
 
@@ -358,6 +384,82 @@ export async function evaluableMachines(
   );
 }
 
+/** How long a branch evaluation waits for its push's run before it gives up. */
+const PUSH_WAIT_MS = 15 * 60 * 1000;
+
+/**
+ * Makes `runId` attempt 1 of the branch evaluation waiting for the push of `sha`, if one is.
+ * Claiming only a row with no run yet means the run event, the relay job and the run list can
+ * race, and the first one wins.
+ */
+async function adoptPushRun(
+  db: Db,
+  repositoryId: number,
+  workflowPath: string,
+  sha: string,
+  runId: number,
+) {
+  const [row] = await db
+    .update(table)
+    .set({ runId, state: "running", attempt: 1, error: null })
+    .where(
+      and(
+        eq(table.repositoryId, repositoryId),
+        eq(table.workflowPath, workflowPath),
+        eq(table.headSha, sha.toLowerCase()),
+        eq(table.state, "waiting"),
+        isNull(table.runId),
+      ),
+    )
+    .returning({
+      id: table.id,
+      provider: table.provider,
+      label: table.label,
+      machineId: table.machineId,
+    });
+  return row ?? null;
+}
+
+/** For a branch evaluation started after its push: adopt the run GitHub already lists. */
+async function lookForPushRun(env: Env, db: Db, id: string) {
+  const row = await db.select().from(table).where(eq(table.id, id)).get();
+  if (!row?.headSha || row.state !== "waiting") return;
+  const token = await appInstallationToken(env, row.installationId);
+  const runId = await findPushRun(
+    token,
+    row.repositoryFullName,
+    row.workflowPath,
+    row.ref,
+    row.headSha,
+  ).catch(() => null);
+  if (runId) await adoptPushRun(db, row.repositoryId, row.workflowPath, row.headSha, runId);
+}
+
+/** Fails a workflow's branch evaluations whose push never ran it, so a new one can start. */
+async function expirePushWaits(
+  db: Db,
+  repositoryId: number,
+  workflowPath: string,
+  now = Date.now(),
+) {
+  await db
+    .update(table)
+    .set({
+      state: "failed",
+      error: "The push never started the workflow.",
+      finishedAt: new Date(now),
+    })
+    .where(
+      and(
+        eq(table.repositoryId, repositoryId),
+        eq(table.workflowPath, workflowPath),
+        eq(table.state, "waiting"),
+        sql`${table.headSha} is not null`,
+        lt(table.createdAt, new Date(now - PUSH_WAIT_MS)),
+      ),
+    );
+}
+
 /** How long a waiting evaluation keeps looking for its workflow_dispatch trigger. */
 const WAITING_MS = DAY_MS;
 
@@ -368,6 +470,8 @@ const WAITING_MS = DAY_MS;
 export async function dispatch(env: Env, db: Db, id: string) {
   const row = await db.select().from(table).where(eq(table.id, id)).get();
   if (!row || (row.state !== "dispatching" && row.state !== "waiting")) return;
+  // A branch evaluation's attempt 1 is its push's run, never a dispatch.
+  if (row.headSha) return;
   await db.update(table).set({ state: "dispatching", error: null }).where(eq(table.id, id));
   const token = await appInstallationToken(env, row.installationId);
   const dispatchedAt = Date.now();
@@ -407,16 +511,21 @@ export async function retryEvaluation(env: Env, db: Db, workspaceId: string, id:
     .where(and(eq(table.id, id), eq(table.workspaceId, workspaceId)))
     .get();
   if (!row) throw new AppError("NOT_FOUND");
-  if (row.state === "waiting") await dispatch(env, db, id);
+  if (row.state !== "waiting") return;
+  await dispatch(env, db, id);
+  await lookForPushRun(env, db, id);
 }
 
 /**
- * A push to a waiting evaluation's branch ran its workflow: the push may have added
- * workflow_dispatch, so dispatch again. Evaluations waiting longer than WAITING_MS give up.
+ * A push ran a waiting evaluation's workflow. A branch evaluation waiting for that commit adopts
+ * the run as attempt 1. Otherwise, on the evaluation's branch, the push may have added
+ * workflow_dispatch, so dispatch again; evaluations waiting longer than WAITING_MS give up.
  */
 export async function resumeWaitingEvaluations(env: Env, db: Db, message: WorkflowRunMessage) {
   const { run, repository } = message;
   if (message.action !== "requested" || run.event !== "push" || !run.workflowPath) return;
+  if (run.headSha && (await adoptPushRun(db, repository.id, run.workflowPath, run.headSha, run.id)))
+    return;
   const waiting = await db
     .select({ id: table.id, ref: table.ref, createdAt: table.createdAt })
     .from(table)
@@ -425,6 +534,7 @@ export async function resumeWaitingEvaluations(env: Env, db: Db, message: Workfl
         eq(table.repositoryId, repository.id),
         eq(table.workflowPath, run.workflowPath),
         eq(table.state, "waiting"),
+        isNull(table.headSha),
       ),
     );
   for (const row of waiting) {
@@ -476,14 +586,16 @@ export type EvaluationPick =
   | { evaluationId: string; provider: typeof MACHINE; machineId: string; label?: undefined };
 
 /**
- * The evaluation whose run this relay job belongs to, or null for any other run. Only a run an App
- * started with workflow_dispatch, while one of its workflow's evaluations is still waiting for its
- * run id, waits at all; every other job is answered at once.
+ * The evaluation whose run this relay job belongs to, or null for any other run. A first attempt
+ * whose commit a branch evaluation is waiting for adopts the run here, since its relay job can
+ * come before the run's own event. Only a run an App started with workflow_dispatch, while one of
+ * its workflow's evaluations is still waiting for its run id, waits at all; every other job is
+ * answered at once.
  */
 export async function evaluationRunner(
   db: Db,
   repositoryId: number,
-  context: Pick<JobContext, "runId" | "workflowPath" | "startedBy">,
+  context: Pick<JobContext, "runId" | "runAttempt" | "workflowPath" | "startedBy" | "sha">,
   { waitMs = RUN_ID_WAIT_MS, pollMs = RUN_ID_POLL_MS, sleep = defaultSleep } = {},
 ): Promise<EvaluationPick | null> {
   const deadline = Date.now() + waitMs;
@@ -508,6 +620,19 @@ export async function evaluationRunner(
       return isEvaluable(row.provider)
         ? { evaluationId: row.id, provider: row.provider, label: row.label }
         : null;
+    }
+    if (context.sha && context.workflowPath && context.runAttempt === 1) {
+      const adopted = await adoptPushRun(
+        db,
+        repositoryId,
+        context.workflowPath,
+        context.sha,
+        context.runId,
+      );
+      if (adopted?.provider === MACHINE && adopted.machineId)
+        return { evaluationId: adopted.id, provider: MACHINE, machineId: adopted.machineId };
+      if (adopted && isEvaluable(adopted.provider))
+        return { evaluationId: adopted.id, provider: adopted.provider, label: adopted.label };
     }
     if (!startedByApp(context) || !context.workflowPath || Date.now() >= deadline) return null;
     const waiting = await db
@@ -694,8 +819,16 @@ export interface EvaluationReport {
   createdAt: number;
   finishedAt: number | null;
   attempts: Attempt[];
+  /** On a pushed branch: the commit whose push run is attempt 1. Null for a dispatched one. */
+  headSha: string | null;
   /** Medians of the baseline's runs; `usd` counts only runs whose every job has a price. */
-  baseline: { runs: number; medianMs: number | null; waitMs: number | null; usd: number | null };
+  baseline: {
+    from: BaselineFrom;
+    runs: number;
+    medianMs: number | null;
+    waitMs: number | null;
+    usd: number | null;
+  };
   /** The evaluation's medians: run 1, and runs 2 on. */
   cold: { ms: number | null; waitMs: number | null; usd: number | null };
   warm: { ms: number | null; waitMs: number | null; usd: number | null };
@@ -918,7 +1051,14 @@ export async function evaluationReport(
   if (!row) throw new AppError("NOT_FOUND");
 
   const onMachine = row.provider === MACHINE;
-  const [ownJobs, baseline, book, routedRuns, machine, runsPerMonth] = await Promise.all([
+  const [
+    ownJobs,
+    { spans: baseline, from: baselineFrom },
+    book,
+    routedRuns,
+    machine,
+    runsPerMonth,
+  ] = await Promise.all([
     row.runId
       ? db
           .select(jobColumns)
@@ -1043,12 +1183,14 @@ export async function evaluationReport(
     workflow: row.workflowName,
     workflowPath: row.workflowPath,
     ref: row.ref,
+    headSha: row.headSha,
     runs: row.runs,
     runId: row.runId,
     createdAt: row.createdAt.getTime(),
     finishedAt: row.finishedAt?.getTime() ?? null,
     attempts,
     baseline: {
+      from: baselineFrom,
       runs: baseline.length,
       medianMs: median(baseline.map((span) => span.ms)),
       waitMs: median(
@@ -1215,9 +1357,16 @@ interface Span {
 }
 
 /**
+ * Where a baseline's runs come from: the default branch, or pull requests for a workflow that runs
+ * only on them.
+ */
+export type BaselineFrom = "default_branch" | "pull_request";
+
+/**
  * The workflow's last BASELINE_RUNS passing runs on its default branch over BASELINE_DAYS before
  * `before`, each as its jobs and their span (first queued to last finished). Dispatched runs are
- * left out, which leaves out every evaluation's.
+ * left out, which leaves out every dispatched evaluation's. With none on the default branch, its
+ * passing pull request runs instead, which leaves out a branch evaluation's push runs.
  */
 async function baselineSpans(
   db: Db,
@@ -1225,25 +1374,36 @@ async function baselineSpans(
   repositoryId: number,
   workflowPath: string,
   before: number,
-): Promise<Span[]> {
-  const recent = await db
-    .select({ id: runs.id, runAttempt: runs.runAttempt })
-    .from(runs)
-    .where(
-      and(
-        inWorkspace(workspaceId, runs.installationId),
-        eq(runs.repositoryId, repositoryId),
-        eq(runs.workflowPath, workflowPath),
-        eq(runs.conclusion, "success"),
-        sql`${runs.headBranch} = ${runs.defaultBranch}`,
-        notInArray(runs.event, ["workflow_dispatch"]),
-        gte(runs.runStartedAt, new Date(before - BASELINE_DAYS * DAY_MS)),
-        lt(runs.runStartedAt, new Date(before)),
-      ),
-    )
-    .orderBy(desc(runs.runStartedAt))
-    .limit(BASELINE_RUNS);
-  if (recent.length === 0) return [];
+): Promise<{ from: BaselineFrom; spans: Span[] }> {
+  const recentRuns = (from: BaselineFrom) =>
+    db
+      .select({ id: runs.id, runAttempt: runs.runAttempt })
+      .from(runs)
+      .where(
+        and(
+          inWorkspace(workspaceId, runs.installationId),
+          eq(runs.repositoryId, repositoryId),
+          eq(runs.workflowPath, workflowPath),
+          eq(runs.conclusion, "success"),
+          from === "default_branch"
+            ? and(
+                sql`${runs.headBranch} = ${runs.defaultBranch}`,
+                notInArray(runs.event, ["workflow_dispatch"]),
+              )
+            : eq(runs.event, "pull_request"),
+          gte(runs.runStartedAt, new Date(before - BASELINE_DAYS * DAY_MS)),
+          lt(runs.runStartedAt, new Date(before)),
+        ),
+      )
+      .orderBy(desc(runs.runStartedAt))
+      .limit(BASELINE_RUNS);
+  let from: BaselineFrom = "default_branch";
+  let recent = await recentRuns(from);
+  if (recent.length === 0) {
+    from = "pull_request";
+    recent = await recentRuns(from);
+  }
+  if (recent.length === 0) return { from: "default_branch", spans: [] };
   const rows = await db
     .select({ ...jobColumns, runId: jobs.runId })
     .from(jobs)
@@ -1261,11 +1421,14 @@ async function baselineSpans(
     rows.filter((job) => attemptOf.get(job.runId) === job.runAttempt),
     (job) => job.runId,
   );
-  return recent.flatMap((run) => {
-    const runJobs = byRun.get(run.id) ?? [];
-    const ms = spanMs(runJobs);
-    return ms === null ? [] : [{ ms, jobs: runJobs.filter((job) => !isPick(job)) }];
-  });
+  return {
+    from,
+    spans: recent.flatMap((run) => {
+      const runJobs = byRun.get(run.id) ?? [];
+      const ms = spanMs(runJobs);
+      return ms === null ? [] : [{ ms, jobs: runJobs.filter((job) => !isPick(job)) }];
+    }),
+  };
 }
 
 const isPick = (job: Pick<JobRow, "labels">) =>

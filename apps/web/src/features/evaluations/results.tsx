@@ -36,6 +36,13 @@ import { clock, plural } from "@/lib/job-times";
 import { cn } from "@/lib/utils";
 import { workflowFile, about } from "@/features/evaluations/shared";
 
+/** Where the baseline's runs ran, for the note under the comparison. */
+function baselineWhere(report: EvaluationReport) {
+  if (report.baseline.from === "pull_request") return "from pull requests";
+  // A branch evaluation's own branch isn't where its baseline ran.
+  return report.headSha ? "on the default branch" : `on ${report.ref}`;
+}
+
 export function RunMeta({ report }: { report: EvaluationReport }) {
   const url = runUrl(report);
   return (
@@ -49,6 +56,9 @@ export function RunMeta({ report }: { report: EvaluationReport }) {
       <span className="flex items-center gap-1.5">
         <GitBranchIcon aria-hidden className="size-4" />
         {report.ref}
+        {report.headSha && (
+          <span className="font-mono text-[13px]">@ {report.headSha.slice(0, 7)}</span>
+        )}
       </span>
       {report.provider === MACHINE ? (
         report.machine?.cpuCores != null && <span>{report.machine.cpuCores} cores</span>
@@ -413,9 +423,9 @@ export function Results({
       {(finished > 0 || blocked) && !preview && (
         <p className="max-w-3xl text-xs text-muted-foreground">
           Today is the median of the workflow's last {plural(report.baseline.runs, "passing run")}{" "}
-          on {report.ref} over 14 days, on whatever runners they used and at whatever commit each
-          ran. {name}'s runs ran back to back on one commit, so caches were warmer than on a typical
-          day. {hasWarm && `Warm is the median of ${warmRuns}. `}
+          {baselineWhere(report)} over 14 days, on whatever runners they used and at whatever commit
+          each ran. {name}'s runs ran back to back on one commit, so caches were warmer than on a
+          typical day. {hasWarm && `Warm is the median of ${warmRuns}. `}
           {onMachine &&
             busyRuns > 0 &&
             `${plural(busyRuns, "run")} shared ${name} with other jobs, which can make them slower than ${name} on its own. `}

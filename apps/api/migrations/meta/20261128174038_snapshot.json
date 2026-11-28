@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "cd71e699-f65e-4f70-b247-d4b29ae731ad",
-  "prevId": "4d4d260a-fe55-4a47-8b3b-7087558cfa7b",
+  "id": "5c2dc93f-7570-4281-b9cd-a8b3e932b3c4",
+  "prevId": "3bf6877d-0c74-40e2-9ce8-ed722fb38990",
   "tables": {
     "account": {
       "name": "account",
@@ -1405,6 +1405,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
+          "autoincrement": false
+        },
+        "head_sha": {
+          "name": "head_sha",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         },
         "runs": {

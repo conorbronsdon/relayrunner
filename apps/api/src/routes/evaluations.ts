@@ -32,6 +32,17 @@ const StartBody = z.object({
   workflowName: z.string().trim().max(256).nullish(),
   // With provider `machine`: one of the starter's own connected machines.
   machineId: z.string().trim().min(1).max(64).nullish(),
+  // `relayrunner benchmark` on a repo that doesn't route the workflow on its default branch: the
+  // branch it's about to push and the commit, whose push run becomes attempt 1.
+  push: z
+    .object({
+      branch: z.string().trim().min(1).max(255),
+      sha: z
+        .string()
+        .regex(/^[0-9a-f]{40}$/i)
+        .transform((sha) => sha.toLowerCase()),
+    })
+    .nullish(),
 });
 
 const Id = z.coerce.number().int().positive();
@@ -129,8 +140,10 @@ export const evaluationHandlers = new Hono<AppEnv>()
     if (body.data.provider === MACHINE && !(await isFlagOn(c, "machine-benchmarks")))
       throw new AppError("NOT_FOUND");
     const { workspace } = c.var;
+    const { push, ...rest } = body.data;
     const id = await startEvaluation(c.env, c.var.db, {
-      ...body.data,
+      ...rest,
+      ...(push && { push }),
       workspaceId: workspace.id,
       installationId: workspace.installationId,
       userId: c.var.user?.id ?? null,

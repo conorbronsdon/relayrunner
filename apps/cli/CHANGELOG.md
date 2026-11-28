@@ -1,5 +1,23 @@
 # relayrunner
 
+## 0.23.4
+
+### Patch Changes
+
+- a9248fa: `relayrunner benchmark` goes on to pick the repository and workflow once it sees the provider's GitHub App installed, where it used to stop there with nothing on screen.
+
+## 0.23.3
+
+### Patch Changes
+
+- 33e2eb4: Signing in with `relayrunner login` or `relayrunner benchmark` on a computer that never ran `relayrunner connect` now saves the token, where it used to stop with "No such file or directory" right after you approved it.
+
+## 0.23.2
+
+### Patch Changes
+
+- 3c1bf14: `relayrunner benchmark` ends with charts of time and cost against today's runs, for the whole run and job by job, sized to fit the terminal.
+
 ## 0.23.1
 
 ### Patch Changes
