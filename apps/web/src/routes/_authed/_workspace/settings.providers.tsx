@@ -7,8 +7,8 @@ import {
   isFreeMinutesProvider,
   RUNNER_LABELS,
 } from "@relayrunner/runner-order";
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowUpRightIcon, CheckIcon, CopyIcon } from "lucide-react";
+import { createFileRoute, Link, useSearch } from "@tanstack/react-router";
+import { ArrowUpRightIcon, CheckIcon, ChevronRightIcon, CopyIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { FreeMinutesMeter } from "@/components/free-minutes-meter";
 import { PageHeader } from "@/components/page-header";
@@ -38,6 +38,7 @@ import {
   listConnections,
   type ProviderConnection,
   removeConnection,
+  signInConnectUrl,
   testConnection,
 } from "@/lib/provider-connections";
 import { canManage } from "@/lib/roles";
@@ -46,27 +47,27 @@ import { minutes, money } from "@/lib/usage";
 
 export const Route = createFileRoute("/_authed/_workspace/settings/providers")({
   loader: async () => {
-    const [{ connections }, freeMinutes] = await Promise.all([
+    const [{ connections, signIn }, freeMinutes] = await Promise.all([
       listConnections(),
       // Only for the Blacksmith and Groundbox cards' free-minutes lines, so the page loads without.
       getAllFreeMinutes().catch((): FreeMinutesByProvider => ({})),
     ]);
-    return { connections, freeMinutes };
+    return { connections, signIn: signIn ?? [], freeMinutes };
   },
   component: ProviderSettingsPage,
 });
 
 function ProviderSettingsPage() {
   const { current } = Route.useRouteContext();
-  const { connections, freeMinutes } = Route.useLoaderData();
+  const { connections, signIn, freeMinutes } = Route.useLoaderData();
   const manager = canManage(current.role);
   const organization = current.installations[0]?.accountLogin ?? null;
 
   return (
     <section>
       <PageHeader className="max-w-3xl" title="Providers">
-        Paste a read-only token from a hosted runner provider to see what it actually billed, not
-        just an estimate. Tokens are stored encrypted and never shown again.
+        Connect a hosted runner provider to see what it actually billed, not just an estimate. Its
+        token is stored encrypted and never shown again.
       </PageHeader>
       <div className="grid max-w-3xl gap-4">
         {connections.map((connection) => (
@@ -75,6 +76,7 @@ function ProviderSettingsPage() {
               first={connection}
               manager={manager}
               organization={organization}
+              signIn={signIn.includes(connection.provider)}
               freeMinutes={
                 isFreeMinutesProvider(connection.provider)
                   ? (freeMinutes[connection.provider] ?? null)
@@ -88,25 +90,44 @@ function ProviderSettingsPage() {
   );
 }
 
+/** What "Connect with <provider>" came back with (?<provider>=<outcome>), in words. */
+function signInOutcome(outcome: string | undefined, name: string) {
+  if (outcome === "connected")
+    return { ok: true, text: "Connected. The first sync starts in a moment." };
+  if (outcome === "cancelled")
+    return { ok: false, text: `The connection was cancelled in ${name}. Nothing changed.` };
+  if (outcome === "failed")
+    return { ok: false, text: `${name} couldn't be connected. Try again, or use an API key.` };
+  return null;
+}
+
 function ProviderCard({
   first,
   manager,
   organization,
+  signIn,
   freeMinutes,
 }: {
   first: ProviderConnection;
   manager: boolean;
   /** The GitHub organization this workspace is installed on. */
   organization: string | null;
+  /** The provider connects through its own sign-in here ("Connect with Boat"), first. */
+  signIn: boolean;
   /** Blacksmith's and Groundbox's cards only: this month's free minutes, null when unread. */
   freeMinutes?: FreeMinutesCount | null;
 }) {
   const [connection, setConnection] = useState(first);
   const [replacing, setReplacing] = useState(false);
   const [pending, setPending] = useState(false);
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const outcome: Record<string, string | undefined> = useSearch({ strict: false });
   const { provider, connected } = connection;
   const { name } = providerInfo(provider);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(() =>
+    signInOutcome(outcome[first.provider], name),
+  );
+  // With a sign-in, pasting a key is the second way in, opened on request (or after a failed trip).
+  const [keyOpen, setKeyOpen] = useState(() => outcome[first.provider] === "failed");
   const billing = BILLING_PROVIDERS[provider];
 
   async function run(action: () => Promise<void>) {
@@ -187,18 +208,60 @@ function ProviderCard({
             organization={billing.githubOrganization ? organization : null}
           />
         )}
-        {manager && (!connected || replacing) && (
+        {manager && signIn && (!connected || replacing) && (
+          <div className="grid gap-2">
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" asChild>
+                <a href={signInConnectUrl(provider, window.location.pathname)}>
+                  Connect with {name}
+                  <ArrowUpRightIcon aria-hidden className="size-3.5" />
+                </a>
+              </Button>
+              {replacing && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setReplacing(false);
+                    setKeyOpen(false);
+                  }}
+                >
+                  Cancel
+                </Button>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              You sign in to {name}, or create an account, and approve read-only access for this
+              workspace. You can revoke it in {name} any time.
+            </p>
+            {!keyOpen && (
+              <button
+                type="button"
+                onClick={() => setKeyOpen(true)}
+                className="inline-flex w-fit items-center gap-0.5 text-xs text-go hover:text-go-hover"
+              >
+                Use {/^[aeiou]/i.test(billing.token) ? "an" : "a"} {billing.token} instead
+                <ChevronRightIcon aria-hidden className="size-3" />
+              </button>
+            )}
+          </div>
+        )}
+        {manager && (!connected || replacing) && (!signIn || keyOpen) && (
           <TokenForm
             billing={billing}
             name={name}
             initialOptions={connection.options}
             pending={pending}
             replacing={replacing}
-            onCancel={() => setReplacing(false)}
+            // Under a sign-in, Cancel folds the key form away; the sign-in has its own Cancel.
+            onCancel={signIn ? () => setKeyOpen(false) : () => setReplacing(false)}
+            cancellable={replacing || signIn}
+            secondary={signIn}
             onSubmit={(token, options) =>
               run(async () => {
                 setConnection(await connectProvider(provider, token, options));
                 setReplacing(false);
+                setKeyOpen(false);
                 setNotice({ ok: true, text: "Connected. The first sync starts in a moment." });
               })
             }
@@ -215,7 +278,7 @@ function ProviderCard({
               disabled={pending}
               onClick={() => setReplacing(true)}
             >
-              Replace token
+              {signIn ? "Reconnect" : "Replace token"}
             </Button>
             <Button size="sm" variant="ghost" disabled={pending} onClick={remove}>
               Remove
@@ -239,7 +302,9 @@ function ConnectionStatus({ connection, name }: { connection: ProviderConnection
   const { accountName, tokenHint, lastSyncedAt, failure, error, recent } = connection;
   const facts = [
     accountName,
-    tokenHint && `Token ending ${tokenHint}`,
+    // A key the provider's own sign-in made has no characters to show, only how it was made.
+    tokenHint &&
+      (tokenHint.endsWith("sign-in") ? `Connected with ${tokenHint}` : `Token ending ${tokenHint}`),
     lastSyncedAt ? `Synced ${timeAgo(lastSyncedAt)}` : "Waiting for the first sync",
   ].filter(Boolean);
   return (
@@ -286,6 +351,8 @@ function TokenForm({
   initialOptions,
   pending,
   replacing,
+  cancellable,
+  secondary,
   onCancel,
   onSubmit,
 }: {
@@ -294,6 +361,10 @@ function TokenForm({
   initialOptions: Record<string, string>;
   pending: boolean;
   replacing: boolean;
+  /** Show Cancel beside the submit button. */
+  cancellable: boolean;
+  /** The second way in, under a sign-in: its button shouldn't compete with the sign-in's. */
+  secondary: boolean;
   onCancel: () => void;
   onSubmit: (token: string, options: Record<string, string>) => void;
 }) {
@@ -338,10 +409,14 @@ function TokenForm({
           </Field>
         ))}
         <div className="flex gap-2">
-          <Button type="submit" disabled={pending || !token.trim()}>
+          <Button
+            type="submit"
+            variant={secondary ? "outline" : "default"}
+            disabled={pending || !token.trim()}
+          >
             {replacing ? "Save" : "Connect"}
           </Button>
-          {replacing && (
+          {cancellable && (
             <Button type="button" variant="ghost" onClick={onCancel}>
               Cancel
             </Button>

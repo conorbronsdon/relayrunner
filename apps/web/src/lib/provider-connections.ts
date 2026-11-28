@@ -22,8 +22,16 @@ export type TestResult = {
 };
 
 export function listConnections() {
-  return api<{ connections: ProviderConnection[] }>("/providers/connections");
+  return api<{
+    connections: ProviderConnection[];
+    /** Providers that connect in one trip through their own sign-in, besides a pasted token. */
+    signIn?: BillingProviderId[];
+  }>("/providers/connections");
 }
+
+/** The full-page trip to a provider's own sign-in ("Connect with Boat"), coming back to `next`. */
+export const signInConnectUrl = (provider: BillingProviderId, next: string) =>
+  `/api/providers/${provider}/connect?${new URLSearchParams({ next })}`;
 
 export function connectProvider(provider: string, token: string, options: Record<string, string>) {
   return api<ProviderConnection>(`/providers/${provider}/connection`, {

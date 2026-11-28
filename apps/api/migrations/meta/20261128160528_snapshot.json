@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "b5f3269c-f08a-4a5f-b2aa-3abfe4ae564c",
-  "prevId": "5526f7d3-7bd4-4d15-9ce7-f12f007ccfe1",
+  "id": "cd71e699-f65e-4f70-b247-d4b29ae731ad",
+  "prevId": "4d4d260a-fe55-4a47-8b3b-7087558cfa7b",
   "tables": {
     "account": {
       "name": "account",
@@ -4643,6 +4643,30 @@
           "isUnique": true
         }
       },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "operator_ping_sent": {
+      "name": "operator_ping_sent",
+      "columns": {
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "sent_at": {
+          "name": "sent_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},

@@ -46,6 +46,7 @@ import { hostedRunner } from "../ingest/runner-waits.ts";
 const DAY_MS = 24 * 60 * 60 * 1000;
 import type { JobContext } from "../routing/routing.ts";
 import { log } from "../log.ts";
+import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 
 const table = schema.evaluation;
 
@@ -244,6 +245,7 @@ export async function startEvaluation(env: Env, db: Db, request: StartRequest) {
     state: "dispatching",
     startedById: request.userId,
   });
+  await enqueueOperatorPing({ kind: "evaluation", evaluationId: id });
 
   await dispatch(env, db, id);
   return id;
