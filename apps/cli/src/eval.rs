@@ -6,10 +6,6 @@
 //! The steps are the page's: the provider's GitHub App on the workspace's account (confirmed by the
 //! person on a personal account, where GitHub can't tell), a workflow whose jobs go through a relay,
 //! then five runs compared with the workflow's recent passing runs.
-//!
-//! `benchmark machine` does the same on one of the person's own machines (this one unless
-//! --machine names another): no provider app or size, the machine must be online, and the runs
-//! are free.
 
 use crate::api::{self, Reply};
 use crate::credentials::Credentials;
@@ -36,10 +32,7 @@ const DEFAULT_VCPUS: u64 = 4;
 pub const NEEDS_YOU: i32 = 3;
 pub const INTERRUPTED: i32 = 130;
 
-/// The `provider` of a benchmark of one of the person's own machines.
-pub const MACHINE: &str = "machine";
-
-const USAGE: &str = "Usage: relayrunner benchmark [provider|machine] [--repo OWNER/NAME] [--workflow FILE|NAME] [--vcpus N] [--machine NAME] [--workspace NAME] [--yes] [--detach] [--json]\n       relayrunner benchmark watch [id] | benchmark list [--provider P] | benchmark stop <id>";
+const USAGE: &str = "Usage: relayrunner benchmark [provider] [--repo OWNER/NAME] [--workflow FILE|NAME] [--vcpus N] [--workspace NAME] [--yes] [--detach] [--json]\n       relayrunner benchmark watch [id] | benchmark list [--provider P] | benchmark stop <id>";
 
 #[derive(Debug, Default, PartialEq)]
 pub enum Action {
@@ -58,8 +51,6 @@ pub struct Args {
     pub repo: Option<String>,
     pub workflow: Option<String>,
     pub vcpus: Option<u64>,
-    /// With `machine`: which of the person's machines, by name or id (default: this one).
-    pub machine: Option<String>,
     pub workspace: Option<String>,
     pub provider: Option<String>,
     pub yes: bool,
@@ -98,7 +89,6 @@ impl Args {
                 "--workflow" => args.workflow = Some(value()?),
                 "--workspace" => args.workspace = Some(value()?),
                 "--provider" => args.provider = Some(value()?),
-                "--machine" => args.machine = Some(value()?),
                 "--vcpus" => {
                     args.vcpus = Some(value()?.parse().ok().filter(|n| *n > 0).ok_or_else(usage)?)
                 }
@@ -287,39 +277,6 @@ pub fn dashboard_url(server: &str, provider: &str, id: &str, workspace: &str) ->
     )
 }
 
-/// Where the dashboard shows a benchmark of one of your machines.
-pub fn machine_dashboard_url(server: &str, machine: &str, id: &str, workspace: &str) -> String {
-    format!(
-        "{}/machines/{}/evaluate?id={}&workspace={}",
-        server.trim_end_matches('/'),
-        encode(machine),
-        encode(id),
-        encode(workspace)
-    )
-}
-
-/// The dashboard page of the evaluation `report` is: a provider's, or a machine's.
-fn report_url(server: &str, report: &Value, id: &str, workspace: &str) -> String {
-    match report["machine"]["id"].as_str() {
-        Some(machine) if str_of(&report["provider"]) == MACHINE => {
-            machine_dashboard_url(server, machine, id, workspace)
-        }
-        _ => dashboard_url(server, str_of(&report["provider"]), id, workspace),
-    }
-}
-
-/// What an evaluation is called: the provider's name, or the benchmarked machine's.
-fn evaluated_name(credentials: &Credentials, scope: &mut Scope, report: &Value) -> String {
-    let provider = str_of(&report["provider"]);
-    if provider == MACHINE {
-        return report["machine"]["name"]
-            .as_str()
-            .unwrap_or("your machine")
-            .to_string();
-    }
-    provider_name(credentials, scope, provider)
-}
-
 // ---- The command ---------------------------------------------------------------------------------
 
 /// Runs `benchmark` and answers its exit code.
@@ -364,7 +321,12 @@ pub fn command(credentials: &Credentials, rest: &[String]) -> Result<i32, Error>
             let workspace = resolved_workspace(credentials, &mut scope, &report)?;
             ui::info(&format!(
                 "Watch it in the dashboard too:\n{}",
-                report_url(&credentials.server, &report, &id, &workspace)
+                dashboard_url(
+                    &credentials.server,
+                    str_of(&report["provider"]),
+                    &id,
+                    &workspace
+                )
             ));
             Ok(watch(credentials, &args, &mut scope, &id, &workspace))
         }
@@ -485,7 +447,7 @@ fn list(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i32
             "done" => "done".to_string(),
             "failed" => "failed".to_string(),
             "cancelled" => format!("stopped at {attempt} of {runs}"),
-            "waiting" => "waiting for workflow_dispatch".to_string(),
+            "waiting" => "waiting to start".to_string(),
             _ => format!("run {attempt} of {runs}"),
         };
         let age = crate::history::ago(now.saturating_sub(row["createdAt"].as_u64().unwrap_or(now)));
@@ -509,17 +471,6 @@ fn start(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i3
         .as_deref()
         .and_then(|r| r.split_once('/'))
         .map(|(owner, _)| owner.to_string());
-
-    // One of your own machines, named with `machine` or --machine.
-    if args.machine.is_some()
-        || args
-            .target
-            .as_deref()
-            .is_some_and(|t| t.eq_ignore_ascii_case(MACHINE))
-    {
-        let machines = own_machines(credentials, scope)?.ok_or_else(machines_off)?;
-        return start_machine(credentials, args, scope, repo, &machines, can_ask);
-    }
 
     // The provider: named, or picked from the ones an evaluation can run on.
     let providers = get(credentials, "/providers", scope)?["providers"]
@@ -545,31 +496,16 @@ fn start(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i3
                 )
             })?,
         None if can_ask => {
-            // Your own machines come first, when there are any to benchmark.
-            let machines = own_machines(credentials, scope)
-                .ok()
-                .flatten()
-                .filter(|m| !m.is_empty());
-            let mut choices: Vec<ui::Choice> = Vec::new();
-            if machines.is_some() {
-                choices.push(ui::Choice {
-                    label: "One of your machines".into(),
-                    hint: Some("free".into()),
-                });
-            }
-            choices.extend(providers.iter().map(|p| ui::Choice {
-                label: str_of(&p["name"]).to_string(),
-                hint: None,
-            }));
-            let index =
-                ui::select("What do you want to benchmark?", &choices, 0).ok_or_else(cancelled)?;
-            match &machines {
-                Some(machines) if index == 0 => {
-                    return start_machine(credentials, args, scope, repo, machines, can_ask);
-                }
-                Some(_) => providers[index - 1].clone(),
-                None => providers[index].clone(),
-            }
+            let choices: Vec<ui::Choice> = providers
+                .iter()
+                .map(|p| ui::Choice {
+                    label: str_of(&p["name"]).to_string(),
+                    hint: None,
+                })
+                .collect();
+            let index = ui::select("Which provider do you want to evaluate?", &choices, 0)
+                .ok_or_else(cancelled)?;
+            providers[index].clone()
         }
         None => {
             return Err(Error::new(
@@ -707,435 +643,6 @@ fn start(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i3
         .as_array()
         .cloned()
         .unwrap_or_default();
-    let Some(workflow) = choose_workflow(
-        args,
-        &workflows,
-        repo,
-        can_ask,
-        &format!("relayrunner benchmark {id}"),
-    )?
-    else {
-        return Ok(NEEDS_YOU);
-    };
-    let workflow = &workflow;
-    let title = workflow_title(workflow);
-
-    // Step 3: the size, then what happens.
-    let sizes = provider["sizes"].as_array().cloned().unwrap_or_default();
-    let wanted = args.vcpus.unwrap_or(DEFAULT_VCPUS);
-    let size = sizes
-        .iter()
-        .find(|s| s["vcpus"].as_u64() == Some(wanted))
-        .or(if args.vcpus.is_none() {
-            sizes.first()
-        } else {
-            None
-        })
-        .ok_or_else(|| {
-            Error::new(
-                "USAGE",
-                format!(
-                    "{name} doesn't offer {wanted} vCPUs. Pick --vcpus {}.",
-                    sizes
-                        .iter()
-                        .filter_map(|s| s["vcpus"].as_u64())
-                        .map(|n| n.to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            )
-        })?;
-    let vcpus = size["vcpus"].as_u64().unwrap_or(wanted);
-    ui::step(&format!(
-        "Machine {vcpus} vCPU Linux{}",
-        paint(Style::Gray, &format!(" · {}", str_of(&size["label"])))
-    ));
-    let total = workflow["medianMs"]
-        .as_u64()
-        .map(|ms| format!(", about {} in all", about(ms * 5)))
-        .unwrap_or_default();
-    ui::message(&format!(
-        "{title} runs 5 times on {name} from the default branch{total}.\nSame commit each time: cold cache first, then warm. Nothing in the repo changes.\nThe runs bill to your {name} account."
-    ));
-    if !args.yes {
-        if !can_ask {
-            return Err(Error::new(
-                "USAGE",
-                "Pass --yes to start an evaluation without being asked.",
-            ));
-        }
-        if ui::confirm("Start 5 runs?", true) != Some(true) {
-            return Err(cancelled());
-        }
-    }
-
-    // Step 4: start, then follow it.
-    let body = json!({
-        "repositoryId": workflow["repositoryId"],
-        "workflowPath": workflow["path"],
-        "workflowName": workflow["workflow"],
-        "provider": id,
-        "vcpus": vcpus,
-    });
-    let evaluation = match call(credentials, "POST", "", scope, Some(&body))? {
-        Got::Ok(body) => str_of(&body["id"]).to_string(),
-        Got::Refused(409, code, _) if code == "EVALUATION_ACTIVE" => {
-            let running = get(credentials, &format!("?provider={}", encode(&id)), scope)
-                .ok()
-                .and_then(|b| {
-                    b["evaluations"].as_array().and_then(|list| {
-                        list.iter()
-                            .find(|e| {
-                                e["workflowPath"] == workflow["path"]
-                                    && matches!(
-                                        str_of(&e["state"]),
-                                        "dispatching" | "waiting" | "running"
-                                    )
-                            })
-                            .map(|e| str_of(&e["id"]).to_string())
-                    })
-                });
-            ui::warn(&format!("{title} is already being evaluated."));
-            match running {
-                Some(running)
-                    if args.yes
-                        || (can_ask
-                            && ui::confirm("Watch that one instead?", true) == Some(true)) =>
-                {
-                    running
-                }
-                _ => return Ok(NEEDS_YOU),
-            }
-        }
-        Got::Refused(403, _, _) => {
-            ui::error("Only owners and admins can start an evaluation.");
-            return Ok(NEEDS_YOU);
-        }
-        Got::Refused(_, _, reason) => return Err(failed(reason)),
-        Got::Unclear(_) => return Err(failed("the workspace couldn't be told".into())),
-    };
-    let url = dashboard_url(&credentials.server, &id, &evaluation, &workspace_slug);
-    if args.detach {
-        if args.json {
-            println!("{}", json!({ "id": evaluation, "url": url }));
-        } else {
-            ui::outro(&format!(
-                "Started {evaluation}. Follow it with `relayrunner benchmark watch {evaluation}`.\n   {url}"
-            ));
-        }
-        return Ok(0);
-    }
-    ui::info(&format!("Started. Watch it in the dashboard too:\n{url}"));
-    Ok(watch(
-        credentials,
-        args,
-        scope,
-        &evaluation,
-        &workspace_slug,
-    ))
-}
-
-// ---- One of your machines -----------------------------------------------------------------------
-
-/// The person's own machines in the workspace, or None where machine benchmarks aren't on.
-fn own_machines(credentials: &Credentials, scope: &mut Scope) -> Result<Option<Vec<Value>>, Error> {
-    loop {
-        match call(credentials, "GET", "/machines", scope, None)? {
-            Got::Ok(body) => {
-                return Ok(Some(
-                    body["machines"].as_array().cloned().unwrap_or_default(),
-                ));
-            }
-            Got::Unclear(workspaces) => scope.workspace = Some(pick_workspace(&workspaces)?),
-            Got::Refused(404, _, _) => return Ok(None),
-            Got::Refused(_, _, reason) => return Err(failed(reason)),
-        }
-    }
-}
-
-fn machines_off() -> Error {
-    Error::new(
-        "UNSUPPORTED",
-        "Benchmarking your own machines isn't on for this workspace yet.",
-    )
-}
-
-/// Which machine: the one --machine names, else this one, else the first that could run now.
-pub fn default_machine(machines: &[Value], this: &str, wanted: Option<&str>) -> Option<usize> {
-    if let Some(wanted) = wanted {
-        return machines.iter().position(|m| {
-            str_of(&m["id"]) == wanted || str_of(&m["name"]).eq_ignore_ascii_case(wanted)
-        });
-    }
-    machines
-        .iter()
-        .position(|m| str_of(&m["id"]) == this)
-        .or_else(|| {
-            machines
-                .iter()
-                .position(|m| m["online"] == json!(true) && m["paused"] != json!(true))
-        })
-        .or(if machines.is_empty() { None } else { Some(0) })
-}
-
-/// "macOS arm64 · 10 cores · online", for a machine's line.
-pub fn machine_hint(machine: &Value, this: &str) -> String {
-    let os = match str_of(&machine["os"]) {
-        "darwin" | "macos" => "macOS",
-        "linux" => "Linux",
-        "windows" | "win32" => "Windows",
-        other => other,
-    };
-    let mut parts = vec![
-        format!("{os} {}", str_of(&machine["arch"]))
-            .trim()
-            .to_string(),
-    ];
-    if let Some(cores) = machine["cpuCores"].as_u64() {
-        parts.push(format!("{cores} cores"));
-    }
-    parts.push(
-        if machine["paused"] == json!(true) {
-            "paused"
-        } else if machine["online"] == json!(true) {
-            "online"
-        } else {
-            "offline"
-        }
-        .to_string(),
-    );
-    if str_of(&machine["id"]) == this {
-        parts.push("this computer".into());
-    }
-    parts.retain(|p| !p.is_empty());
-    parts.join(" · ")
-}
-
-/// `benchmark machine`: the provider steps give way to picking the machine, which must be online.
-fn start_machine(
-    credentials: &Credentials,
-    args: &Args,
-    scope: &mut Scope,
-    repo: Option<String>,
-    machines: &[Value],
-    can_ask: bool,
-) -> Result<i32, Error> {
-    let this = credentials.machine.id.as_str();
-    if machines.is_empty() {
-        return Err(Error::new(
-            "NOT_FOUND",
-            "You have no machines connected in this workspace. Run `relayrunner connect` to add this one.",
-        ));
-    }
-    let names = || {
-        machines
-            .iter()
-            .map(|m| str_of(&m["name"]))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let initial = default_machine(machines, this, args.machine.as_deref()).ok_or_else(|| {
-        Error::new(
-            "USAGE",
-            format!(
-                "You have no machine {}. Yours: {}.",
-                args.machine.as_deref().unwrap_or_default(),
-                names()
-            ),
-        )
-    })?;
-    // The default is picked already: asked only when there's a choice and none was named.
-    let index = if can_ask && args.machine.is_none() && machines.len() > 1 {
-        let choices: Vec<ui::Choice> = machines
-            .iter()
-            .map(|m| ui::Choice {
-                label: str_of(&m["name"]).to_string(),
-                hint: Some(machine_hint(m, this)),
-            })
-            .collect();
-        ui::select("Which machine?", &choices, initial).ok_or_else(cancelled)?
-    } else {
-        initial
-    };
-    let machine = &machines[index];
-    let machine_id = str_of(&machine["id"]).to_string();
-    let name = str_of(&machine["name"]).to_string();
-    ui::intro(&format!("Benchmark {name}"));
-
-    let app = get(
-        credentials,
-        &format!("/provider-app?provider={MACHINE}"),
-        scope,
-    )?;
-    if let Some(ws) = app["workspace"]["id"].as_str() {
-        scope.workspace = Some(ws.to_string());
-    }
-    let workspace_slug = str_of(&app["workspace"]["slug"]).to_string();
-    ui::step(&format!(
-        "Workspace {}{}",
-        str_of(&app["workspace"]["name"]),
-        if args.workspace.is_none() && scope.owner.is_some() {
-            paint(Style::Gray, " · from this repo's GitHub account")
-        } else {
-            String::new()
-        }
-    ));
-    if app["canStart"] != json!(true) {
-        ui::error(
-            "Only owners and admins can start a benchmark. You can still watch one with `relayrunner benchmark watch`.",
-        );
-        return Ok(NEEDS_YOU);
-    }
-
-    // Step 1: the machine, ready to take the runs.
-    let here = machine_id == this;
-    if machine["paused"] == json!(true) {
-        ui::error(&format!(
-            "{name} is paused, so it takes no jobs.{}",
-            if here {
-                " Run `relayrunner resume`, then run this again."
-            } else {
-                " Resume it on the Runners page, then run this again."
-            }
-        ));
-        return Ok(NEEDS_YOU);
-    }
-    if machine["online"] != json!(true) {
-        ui::error(&if here {
-            "This machine's runner isn't running. Start it with `relayrunner connect`, then run this again in another terminal.".to_string()
-        } else {
-            format!("{name} is offline. Run `relayrunner connect` on it, then run this again.")
-        });
-        return Ok(NEEDS_YOU);
-    }
-    ui::step(&format!(
-        "Machine {name}{}",
-        paint(Style::Gray, &format!(" · {}", machine_hint(machine, this)))
-    ));
-
-    // Step 2: the workflow, from a private repo: machines never take public repos' jobs.
-    let all = get(credentials, "/workflows", scope)?["workflows"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let workflows: Vec<Value> = all
-        .iter()
-        .filter(|w| w["private"] != json!(false))
-        .cloned()
-        .collect();
-    let public = |repo: &str| {
-        all.iter().any(|w| {
-            str_of(&w["repository"]).eq_ignore_ascii_case(repo) && w["private"] == json!(false)
-        })
-    };
-    if let Some(repo) = repo.as_deref()
-        && public(repo)
-    {
-        ui::error(&format!(
-            "{repo} is public, and your machines only take private repos' jobs."
-        ));
-        ui::info("Pick a private repo with --repo.");
-        return Ok(NEEDS_YOU);
-    }
-    if workflows.is_empty() && !all.is_empty() {
-        ui::error(
-            "Your machines only take private repos' jobs, and this workspace's workflows are all in public ones.",
-        );
-        return Ok(NEEDS_YOU);
-    }
-    let again = match &args.machine {
-        Some(m) => format!("relayrunner benchmark {MACHINE} --machine {m}"),
-        None => format!("relayrunner benchmark {MACHINE}"),
-    };
-    let Some(workflow) = choose_workflow(args, &workflows, repo, can_ask, &again)? else {
-        return Ok(NEEDS_YOU);
-    };
-    let title = workflow_title(&workflow);
-
-    // Step 3: what happens.
-    let total = workflow["medianMs"]
-        .as_u64()
-        .map(|ms| format!(", about {} in all", about(ms * 5)))
-        .unwrap_or_default();
-    ui::message(&format!(
-        "{title} runs 5 times on {name} from the default branch{total}.\nSame commit each time: cold cache first, then warm. Nothing in the repo changes.\nThe runs are free. {name} keeps taking your other jobs, and runs that share it are marked busy."
-    ));
-    if !args.yes {
-        if !can_ask {
-            return Err(Error::new(
-                "USAGE",
-                "Pass --yes to start a benchmark without being asked.",
-            ));
-        }
-        if ui::confirm("Start 5 runs?", true) != Some(true) {
-            return Err(cancelled());
-        }
-    }
-
-    // Step 4: start, then follow it.
-    let cores = machine["cpuCores"].as_u64().unwrap_or(1).clamp(1, 64);
-    let body = json!({
-        "repositoryId": workflow["repositoryId"],
-        "workflowPath": workflow["path"],
-        "workflowName": workflow["workflow"],
-        "provider": MACHINE,
-        "machineId": machine_id,
-        "vcpus": cores,
-    });
-    let evaluation = match call(credentials, "POST", "", scope, Some(&body))? {
-        Got::Ok(body) => str_of(&body["id"]).to_string(),
-        Got::Refused(409, code, _) if code == "EVALUATION_ACTIVE" => {
-            ui::warn(&format!(
-                "{title} is already being benchmarked. Follow it with `relayrunner benchmark watch`."
-            ));
-            return Ok(NEEDS_YOU);
-        }
-        Got::Refused(_, code, reason) if code.starts_with("EVALUATION_MACHINE_") => {
-            ui::error(&reason);
-            return Ok(NEEDS_YOU);
-        }
-        Got::Refused(403, _, _) => {
-            ui::error("Only owners and admins can start a benchmark.");
-            return Ok(NEEDS_YOU);
-        }
-        Got::Refused(_, _, reason) => return Err(failed(reason)),
-        Got::Unclear(_) => return Err(failed("the workspace couldn't be told".into())),
-    };
-    let url = machine_dashboard_url(
-        &credentials.server,
-        &machine_id,
-        &evaluation,
-        &workspace_slug,
-    );
-    if args.detach {
-        if args.json {
-            println!("{}", json!({ "id": evaluation, "url": url }));
-        } else {
-            ui::outro(&format!(
-                "Started {evaluation}. Follow it with `relayrunner benchmark watch {evaluation}`.\n   {url}"
-            ));
-        }
-        return Ok(0);
-    }
-    ui::info(&format!("Started. Watch it in the dashboard too:\n{url}"));
-    Ok(watch(
-        credentials,
-        args,
-        scope,
-        &evaluation,
-        &workspace_slug,
-    ))
-}
-
-/// The workflow to run: named with --workflow, or picked, in the repo named or picked. None when
-/// the person has a step to do first, which this has said.
-fn choose_workflow(
-    args: &Args,
-    workflows: &[Value],
-    repo: Option<String>,
-    can_ask: bool,
-    again: &str,
-) -> Result<Option<Value>, Error> {
     if workflows.is_empty() && repo.is_none() {
         // A new account: RelayRunner only sees runs from after its GitHub App was installed.
         ui::error(
@@ -1144,11 +651,11 @@ fn choose_workflow(
         ui::info(
             "Route a workflow with `relayrunner init`, push, and run this again once that run finishes.",
         );
-        return Ok(None);
+        return Ok(NEEDS_YOU);
     }
     let repo = match repo {
         Some(repo) => repo,
-        None => pick_repo(workflows, can_ask)?,
+        None => pick_repo(&workflows, can_ask)?,
     };
     let in_repo: Vec<&Value> = workflows
         .iter()
@@ -1161,7 +668,7 @@ fn choose_workflow(
         ui::info(
             "Check --repo and --workspace. In a new account, route a workflow with `relayrunner init`, push, and run this again once that run finishes.",
         );
-        return Ok(None);
+        return Ok(NEEDS_YOU);
     }
     let workflow = match &args.workflow {
         Some(wanted) => in_repo
@@ -1202,17 +709,247 @@ fn choose_workflow(
         }
     };
     let title = workflow_title(workflow);
-    if workflow["relayed"] == json!(false) {
-        ui::warn(&format!(
-            "{title}'s jobs don't go through RelayRunner yet, so an evaluation can't steer them.\nRun `relayrunner init` in this repo to route them. Where they run today doesn't change."
+    // Not routed on the default branch: route it on a branch of its own (init::branch), which the
+    // evaluation runs from instead.
+    let mut branch = if workflow["relayed"] == json!(false) {
+        let path = str_of(&workflow["path"]);
+        ui::info(&format!(
+            "{title}'s jobs don't go through a relay on the default branch, so an evaluation can't steer them there.\nTo try {name} without changing the default branch, this routes {} on a branch of its own.",
+            file_of(path)
         ));
-        ui::outro(&format!(
-            "Then run `{again} --workflow {}` again.",
-            file_of(str_of(&workflow["path"]))
+        let cwd = std::env::current_dir().unwrap_or_default();
+        ui::spinner("Routing the workflow on a branch");
+        match crate::init::branch::prepare(&cwd, str_of(&workflow["repository"]), path, &id, &name)
+        {
+            Ok(prepared) => {
+                ui::stop_spinner(
+                    &format!("Routed {} on {}", file_of(path), prepared.branch),
+                    true,
+                );
+                ui::message(&prepared.summary);
+                for note in &prepared.notes {
+                    ui::warn(note);
+                }
+                Some(prepared)
+            }
+            Err(reason) => {
+                ui::stop_spinner("Couldn't route it on a branch", false);
+                ui::error(&reason);
+                return Ok(NEEDS_YOU);
+            }
+        }
+    } else {
+        None
+    };
+
+    // Step 3: the size, then what happens.
+    let sizes = provider["sizes"].as_array().cloned().unwrap_or_default();
+    let wanted = args.vcpus.unwrap_or(DEFAULT_VCPUS);
+    let size = sizes
+        .iter()
+        .find(|s| s["vcpus"].as_u64() == Some(wanted))
+        .or(if args.vcpus.is_none() {
+            sizes.first()
+        } else {
+            None
+        })
+        .ok_or_else(|| {
+            Error::new(
+                "USAGE",
+                format!(
+                    "{name} doesn't offer {wanted} vCPUs. Pick --vcpus {}.",
+                    sizes
+                        .iter()
+                        .filter_map(|s| s["vcpus"].as_u64())
+                        .map(|n| n.to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            )
+        })?;
+    // Asked like the dashboard's size list, its default preselected, unless --vcpus or --yes
+    // already settled it or there's only the one size.
+    let size = if can_ask && !args.yes && args.vcpus.is_none() && sizes.len() > 1 {
+        let initial = sizes.iter().position(|s| s == size).unwrap_or(0);
+        let choices: Vec<ui::Choice> = sizes
+            .iter()
+            .map(|s| ui::Choice {
+                label: size_text(s),
+                hint: None,
+            })
+            .collect();
+        let index = ui::select("Which machine?", &choices, initial).ok_or_else(cancelled)?;
+        &sizes[index]
+    } else {
+        ui::step(&format!(
+            "Machine {} vCPU Linux{}",
+            size["vcpus"].as_u64().unwrap_or(wanted),
+            paint(Style::Gray, &format!(" · {}", str_of(&size["label"])))
         ));
-        return Ok(None);
+        size
+    };
+    let vcpus = size["vcpus"].as_u64().unwrap_or(wanted);
+    let total = workflow["medianMs"]
+        .as_u64()
+        .map(|ms| format!(", about {} in all", about(ms * 5)))
+        .unwrap_or_default();
+    match &branch {
+        None => ui::message(&format!(
+            "{title} runs 5 times on {name} from the default branch{total}.\nSame commit each time: cold cache first, then warm. Nothing in the repo changes.\nThe runs bill to your {name} account."
+        )),
+        Some(b) => ui::message(&format!(
+            "Pushing {} starts {title}, and it runs 5 times on {name}{total}.\nSame commit each time: cold cache first, then warm. {} doesn't change.\nThe runs bill to your {name} account.",
+            b.branch, b.base
+        )),
     }
-    Ok(Some(workflow.clone()))
+    if !args.yes {
+        if !can_ask {
+            return Err(Error::new(
+                "USAGE",
+                "Pass --yes to start an evaluation without being asked.",
+            ));
+        }
+        match &branch {
+            None => {
+                if ui::confirm("Start 5 runs?", true) != Some(true) {
+                    return Err(cancelled());
+                }
+            }
+            // The diff can be long, so it's there to open rather than printed above the question.
+            Some(b) => loop {
+                let choices = [
+                    ui::Choice {
+                        label: format!("Push {} and start 5 runs", b.branch),
+                        hint: None,
+                    },
+                    ui::Choice {
+                        label: format!("Show the change to {}", file_of(str_of(&workflow["path"]))),
+                        hint: None,
+                    },
+                    ui::Choice {
+                        label: "Cancel".into(),
+                        hint: Some("nothing is pushed".into()),
+                    },
+                ];
+                match ui::select("Push the branch and start?", &choices, 0) {
+                    Some(0) => break,
+                    Some(1) => println!("{}\n", ui::colored_diff(&b.diff)),
+                    _ => return Err(cancelled()),
+                }
+            },
+        }
+    }
+
+    // Step 4: start, then follow it.
+    let mut body = json!({
+        "repositoryId": workflow["repositoryId"],
+        "workflowPath": workflow["path"],
+        "workflowName": workflow["workflow"],
+        "provider": id,
+        "vcpus": vcpus,
+    });
+    if let Some(b) = &branch {
+        // Started before the push, so the push run's first relay job finds the evaluation.
+        body["push"] = json!({ "branch": b.branch, "sha": b.sha });
+    }
+    let mut pushed = None;
+    let evaluation = match call(credentials, "POST", "", scope, Some(&body))? {
+        Got::Ok(body) => {
+            let evaluation = str_of(&body["id"]).to_string();
+            if let Some(b) = branch.take() {
+                ui::spinner(&format!("Pushing {}", b.branch));
+                match b.push() {
+                    Ok(p) => {
+                        ui::stop_spinner(&format!("Pushed {}", p.branch), true);
+                        pushed = Some(p);
+                    }
+                    Err(reason) => {
+                        ui::stop_spinner("Couldn't push the branch", false);
+                        let _ = call(
+                            credentials,
+                            "POST",
+                            &format!("/{}/cancel", encode(&evaluation)),
+                            scope,
+                            None,
+                        );
+                        return Err(Error::new("PUSH_FAILED", reason));
+                    }
+                }
+            }
+            evaluation
+        }
+        Got::Refused(409, code, _) if code == "EVALUATION_ACTIVE" => {
+            let running = get(credentials, &format!("?provider={}", encode(&id)), scope)
+                .ok()
+                .and_then(|b| {
+                    b["evaluations"].as_array().and_then(|list| {
+                        list.iter()
+                            .find(|e| {
+                                e["workflowPath"] == workflow["path"]
+                                    && matches!(
+                                        str_of(&e["state"]),
+                                        "dispatching" | "waiting" | "running"
+                                    )
+                            })
+                            .map(|e| str_of(&e["id"]).to_string())
+                    })
+                });
+            ui::warn(&format!("{title} is already being evaluated."));
+            match running {
+                Some(running)
+                    if args.yes
+                        || (can_ask
+                            && ui::confirm("Watch that one instead?", true) == Some(true)) =>
+                {
+                    running
+                }
+                _ => return Ok(NEEDS_YOU),
+            }
+        }
+        Got::Refused(403, _, _) => {
+            ui::error("Only owners and admins can start an evaluation.");
+            return Ok(NEEDS_YOU);
+        }
+        Got::Refused(_, _, reason) => return Err(failed(reason)),
+        Got::Unclear(_) => return Err(failed("the workspace couldn't be told".into())),
+    };
+    let url = dashboard_url(&credentials.server, &id, &evaluation, &workspace_slug);
+    let delete_later = |branch: &str| {
+        format!("Delete the branch once it's done: git push origin --delete {branch}")
+    };
+    if args.detach {
+        if args.json {
+            println!(
+                "{}",
+                json!({ "id": evaluation, "url": url, "branch": pushed.as_ref().map(|p| &p.branch) })
+            );
+        } else {
+            let branch_line = pushed
+                .as_ref()
+                .map(|p| format!("\n   {}", delete_later(&p.branch)))
+                .unwrap_or_default();
+            ui::outro(&format!(
+                "Started {evaluation}. Follow it with `relayrunner benchmark watch {evaluation}`.\n   {url}{branch_line}"
+            ));
+        }
+        return Ok(0);
+    }
+    ui::info(&format!("Started. Watch it in the dashboard too:\n{url}"));
+    let code = watch(credentials, args, scope, &evaluation, &workspace_slug);
+    if let Some(p) = pushed {
+        // Its re-runs need the branch, so it goes only once the evaluation is over.
+        let over = get(credentials, &format!("/{}", encode(&evaluation)), scope)
+            .is_ok_and(|r| matches!(str_of(&r["state"]), "done" | "failed" | "cancelled"));
+        if over && can_ask && ui::confirm(&format!("Delete {}?", p.branch), true) == Some(true) {
+            match p.delete() {
+                Ok(()) => ui::step(&format!("Deleted {}", p.branch)),
+                Err(reason) => ui::warn(&format!("Couldn't delete {}: {reason}", p.branch)),
+            }
+        } else if !args.json {
+            ui::info(&delete_later(&p.branch));
+        }
+    }
+    Ok(code)
 }
 
 fn cancelled() -> Error {
@@ -1491,7 +1228,8 @@ fn watch(
             }
         };
         let state = str_of(&report["state"]).to_string();
-        let url = report_url(&credentials.server, &report, id, workspace);
+        let provider = str_of(&report["provider"]).to_string();
+        let url = dashboard_url(&credentials.server, &provider, id, workspace);
 
         // Finished runs go into the log once each.
         let attempts = report["attempts"].as_array().cloned().unwrap_or_default();
@@ -1507,8 +1245,11 @@ fn watch(
             finished_shown = done.len();
         }
 
+        // A branch evaluation waits for its push's run, which needs nothing from the person; only a
+        // dispatched one waits on a missing workflow_dispatch.
+        let pushed = report["headSha"].is_string();
         match state.as_str() {
-            "waiting" if !waiting_shown => {
+            "waiting" if !waiting_shown && !pushed => {
                 area.clear();
                 waiting_shown = true;
                 let path = str_of(&report["workflowPath"]);
@@ -1661,16 +1402,7 @@ fn finished_line(attempt: &Value, report: &Value) -> String {
         "{:>7}",
         attempt["ms"].as_u64().map(duration).unwrap_or_default()
     );
-    let usd = if str_of(&report["provider"]) == MACHINE {
-        let busy = if attempt["busy"] == json!(true) {
-            " · busy"
-        } else {
-            ""
-        };
-        format!("free{busy}")
-    } else {
-        attempt["usd"].as_f64().map(money).unwrap_or_default()
-    };
+    let usd = attempt["usd"].as_f64().map(money).unwrap_or_default();
     let mark = if ok {
         paint(Style::Green, "◇")
     } else {
@@ -1694,9 +1426,14 @@ fn live_lines(report: &Value, elapsed: Option<u64>) -> Vec<String> {
     // The first attempt that isn't done: the later ones are "waiting" until it ends.
     let Some(current) = attempts.iter().find(|a| str_of(&a["status"]) != "done") else {
         let what = match state {
-            "dispatching" => "Asking GitHub to start the run…",
-            "waiting" => "Waiting for workflow_dispatch on the default branch…",
-            _ => "Waiting for GitHub to queue the run…",
+            "dispatching" => "Asking GitHub to start the run…".to_string(),
+            "waiting" if report["headSha"].is_string() => format!(
+                "Waiting for the push to {} to start {}…",
+                str_of(&report["ref"]),
+                workflow_title(report)
+            ),
+            "waiting" => "Waiting for workflow_dispatch on the default branch…".to_string(),
+            _ => "Waiting for GitHub to queue the run…".to_string(),
         };
         return vec![format!("{}  {what}", paint(Style::Cyan, "◐"))];
     };
@@ -1838,8 +1575,8 @@ fn finish(
         );
         return code;
     }
-    let name = evaluated_name(credentials, scope, report);
-    let on_machine = str_of(&report["provider"]) == MACHINE;
+    let provider = str_of(&report["provider"]);
+    let name = provider_name(credentials, scope, provider);
     let runs = report["runs"].as_u64().unwrap_or(5);
     match state {
         "failed" => {
@@ -1864,13 +1601,7 @@ fn finish(
             ui::write(&comparison(report, &name));
         }
     }
-    if code == 0 && on_machine {
-        ui::message(&format!(
-            "Your Router sends jobs to {name} whenever it has room: {}/router?workspace={}",
-            credentials.server.trim_end_matches('/'),
-            encode(workspace)
-        ));
-    } else if code == 0 {
+    if code == 0 {
         ui::message(&format!(
             "Put {name} in your Router: {}/router?workspace={}",
             credentials.server.trim_end_matches('/'),
@@ -1966,10 +1697,6 @@ fn comparison_at(report: &Value, name: &str, columns: usize) -> String {
 
     out.push('\n');
     out.push_str(&chart.heading("Cost"));
-    if str_of(&report["provider"]) == MACHINE {
-        out.push_str(&format!("    {}\n\n", machine_cost(report)));
-        return out;
-    }
     let per_run = (baseline["usd"].as_f64(), after["usd"].as_f64());
     out.push_str(&chart.row(
         "Per run",
@@ -2014,34 +1741,6 @@ fn side(job: &Value) -> &Value {
     }
 }
 
-/// A machine benchmark's cost: nothing, and what that saves against today.
-fn machine_cost(report: &Value) -> String {
-    let today = report["baseline"]["usd"].as_f64().filter(|usd| *usd > 0.0);
-    let Some(today) = today else {
-        return format!(
-            "{} {}",
-            paint(Style::Green, "Free"),
-            paint(
-                Style::Gray,
-                "on your machine, and today's runs cost nothing either"
-            )
-        );
-    };
-    let month = report["runsPerMonth"]
-        .as_f64()
-        .filter(|n| *n > 0.0)
-        .map(|n| format!(" · about {} a month at your usage", money(today * n)))
-        .unwrap_or_default();
-    format!(
-        "{} {}",
-        paint(Style::Green, "Free"),
-        paint(
-            Style::Gray,
-            &format!("on your machine · saves {} a run{month}", money(today))
-        )
-    )
-}
-
 /// The lines under "finished": the warm result, then the cold first run, against today.
 fn summary_lines(report: &Value, name: &str) -> String {
     let bar = paint(Style::Gray, "│");
@@ -2055,7 +1754,6 @@ fn summary_lines(report: &Value, name: &str) -> String {
             )
         );
     }
-    let on_machine = str_of(&report["provider"]) == MACHINE;
     let against = |side: &Value| {
         let time = change(
             baseline["medianMs"].as_f64(),
@@ -2063,9 +1761,6 @@ fn summary_lines(report: &Value, name: &str) -> String {
             "faster",
             "slower",
         );
-        if on_machine {
-            return (time, String::new());
-        }
         let cost = change(
             baseline["usd"].as_f64(),
             side["usd"].as_f64(),
@@ -2087,8 +1782,7 @@ fn summary_lines(report: &Value, name: &str) -> String {
             (false, true) => paint(Style::Bold, &time),
             _ => paint(Style::Bold, &cost),
         };
-        let free = if on_machine { ", and free" } else { "" };
-        out.push_str(&format!("{bar}  Once warm: {both} than today{free}\n"));
+        out.push_str(&format!("{bar}  Once warm: {both} than today\n"));
     }
     let cold = &report["cold"];
     if !cold["ms"].is_null() {
@@ -2369,6 +2063,15 @@ fn cause_text(kind: &str) -> Option<&'static str> {
 
 // ---- Small things --------------------------------------------------------------------------------
 
+/// A provider size as the dashboard's size list shows it: "4 vCPU Linux · boat".
+fn size_text(size: &Value) -> String {
+    format!(
+        "{} vCPU Linux · {}",
+        size["vcpus"].as_u64().unwrap_or(0),
+        str_of(&size["label"])
+    )
+}
+
 fn str_of(value: &Value) -> &str {
     value.as_str().unwrap_or("")
 }
@@ -2431,6 +2134,12 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_size_reads_as_the_dashboard_lists_it() {
+        let size = json!({ "vcpus": 8, "label": "boat-large" });
+        assert_eq!(size_text(&size), "8 vCPU Linux · boat-large");
+    }
 
     // A reader left blocked on the terminal kept stdin's lock, so the prompt after "Boat's GitHub
     // App is installed" waited on it forever. Dropping one now stops its thread, keys or none.
@@ -2585,6 +2294,30 @@ mod tests {
         });
         let first = live_lines(&report, None).join("\n");
         assert!(first.contains("Run 2 of 5"), "{first}");
+    }
+
+    #[test]
+    fn a_branch_evaluation_waits_for_its_push_not_for_workflow_dispatch() {
+        let waiting = |head_sha: Value| {
+            live_lines(
+                &json!({
+                    "runs": 5,
+                    "state": "waiting",
+                    "ref": "relayrunner/benchmark-boat",
+                    "workflow": "CI",
+                    "headSha": head_sha,
+                    "attempts": [],
+                }),
+                None,
+            )
+            .join("\n")
+        };
+        let pushed = waiting(json!("0123456789abcdef0123456789abcdef01234567"));
+        assert!(
+            pushed.contains("Waiting for the push to relayrunner/benchmark-boat to start CI"),
+            "{pushed}"
+        );
+        assert!(waiting(Value::Null).contains("workflow_dispatch"));
     }
 
     fn sample(warm_ms: u64, warm_usd: f64, jobs: Value) -> Value {
@@ -2745,105 +2478,6 @@ mod tests {
         println!(
             "{}",
             comparison_at(&sample(236_000, 0.19, matrix), "Blacksmith", columns)
-        );
-    }
-
-    #[test]
-    fn parses_a_machine_benchmark() {
-        let parsed = args(&["machine", "--machine", "ada-mbp", "--yes"]).unwrap();
-        assert_eq!(parsed.target.as_deref(), Some(MACHINE));
-        assert_eq!(parsed.machine.as_deref(), Some("ada-mbp"));
-        assert!(args(&["machine", "--machine"]).is_err());
-    }
-
-    fn machines() -> Vec<Value> {
-        vec![
-            json!({ "id": "m1", "name": "build-box", "os": "linux", "arch": "x64", "cpuCores": 16, "online": false, "paused": false }),
-            json!({ "id": "m2", "name": "ada-mbp", "os": "darwin", "arch": "arm64", "cpuCores": 10, "online": true, "paused": false }),
-            json!({ "id": "m3", "name": "mini", "os": "darwin", "arch": "arm64", "cpuCores": 8, "online": true, "paused": true }),
-        ]
-    }
-
-    #[test]
-    fn picks_this_machine_first() {
-        let list = machines();
-        assert_eq!(
-            default_machine(&list, "m3", None),
-            Some(2),
-            "this computer, even paused"
-        );
-        assert_eq!(
-            default_machine(&list, "elsewhere", None),
-            Some(1),
-            "else the first that can run"
-        );
-        assert_eq!(
-            default_machine(&list, "m3", Some("BUILD-BOX")),
-            Some(0),
-            "--machine by name"
-        );
-        assert_eq!(
-            default_machine(&list, "m3", Some("m2")),
-            Some(1),
-            "--machine by id"
-        );
-        assert_eq!(default_machine(&list, "m3", Some("nope")), None);
-        assert_eq!(default_machine(&[], "m3", None), None);
-    }
-
-    #[test]
-    fn describes_a_machine() {
-        let list = machines();
-        assert_eq!(
-            machine_hint(&list[1], "m2"),
-            "macOS arm64 · 10 cores · online · this computer"
-        );
-        assert_eq!(
-            machine_hint(&list[0], "m2"),
-            "Linux x64 · 16 cores · offline"
-        );
-        assert_eq!(
-            machine_hint(&list[2], "m2"),
-            "macOS arm64 · 8 cores · paused"
-        );
-    }
-
-    #[test]
-    fn links_a_machine_benchmark_to_its_machine() {
-        let report = json!({ "provider": MACHINE, "machine": { "id": "m2", "name": "ada-mbp" } });
-        assert_eq!(
-            report_url("https://app.relayrunner.dev", &report, "e1", "acme"),
-            "https://app.relayrunner.dev/machines/m2/evaluate?id=e1&workspace=acme"
-        );
-        let report = json!({ "provider": "depot" });
-        assert_eq!(
-            report_url("https://app.relayrunner.dev", &report, "e1", "acme"),
-            "https://app.relayrunner.dev/providers/depot/evaluate?id=e1&workspace=acme"
-        );
-    }
-
-    #[test]
-    fn a_machine_benchmark_is_free() {
-        let mut report = sample(236_000, 0.0, sample_jobs());
-        report["provider"] = json!(MACHINE);
-        report["runsPerMonth"] = json!(186);
-        let out = comparison_at(&report, "ada-mbp", 100);
-        assert!(
-            out.contains("Once warm: 41% faster than today, and free"),
-            "{out}"
-        );
-        assert!(
-            out.contains(
-                "Free on your machine · saves $0.31 a run · about $57.66 a month at your usage"
-            ),
-            "{out}"
-        );
-        assert!(!out.contains("cheaper"), "{out}");
-        let attempt = json!({ "attempt": 2, "status": "done", "conclusion": "success", "ms": 200_000, "usd": 0, "busy": true });
-        let line = finished_line(&attempt, &report);
-        assert!(
-            line.contains("free · busy") && !line.contains('$'),
-            "{line}"
         );
     }
 }
