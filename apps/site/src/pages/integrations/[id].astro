@@ -279,7 +279,7 @@ const faqData = {
 
   <section id="details" class="section wrap" aria-labelledby="details-h">
     <h2 id="details-h">{name} at a glance</h2>
-    <div class:list={["int-details", hasCatalog && "int-details-solo"]}>
+    <div class:list={["int-details", hasCatalog && (plans ? "int-details-pair" : "int-details-solo")]}>
       <div class="int-main">
         <dl class="int-facts">
           <dt>What it is</dt>

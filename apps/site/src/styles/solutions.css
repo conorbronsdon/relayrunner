@@ -798,8 +798,15 @@ ol.sol-steps h3 {
   align-items: start;
   margin-top: 40px;
 }
+/* With Machine prices below, the facts and Plans cards sit side by side; alone, facts goes full width. */
 .int-details-solo {
   grid-template-columns: minmax(0, 1fr);
+}
+.int-details-pair .int-main {
+  display: contents;
+}
+.int-details-pair .int-plans {
+  margin-top: 0;
 }
 .int-facts,
 .int-prices,
