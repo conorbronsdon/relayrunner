@@ -525,7 +525,10 @@ function StepCard({
                 canAlways
                 onChange={onChange}
               />
-            ) : (step.key === "blacksmith" || step.key === "groundbox" || step.key === "boat") &&
+            ) : (step.key === "blacksmith" ||
+                step.key === "groundbox" ||
+                step.key === "boat" ||
+                step.key === "checklane") &&
               editable ? (
               <FreeMinutesRule step={step} free={free} canLimit canOther onChange={onChange} />
             ) : step.key !== "machine" &&

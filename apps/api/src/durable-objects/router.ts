@@ -5,6 +5,7 @@ import { accountUsage } from "../providers/actions-billing.ts";
 import { accountSpend } from "../providers/provider-spend.ts";
 import { resolveRunnerOrder } from "../routing/runner-orders.ts";
 import { blacksmithMinutes, type BlacksmithMinutes } from "../providers/blacksmith-minutes.ts";
+import { checklaneMinutes, type ChecklaneMinutes } from "../providers/checklane-minutes.ts";
 import {
   BoatBudget,
   boatHeld,
@@ -215,6 +216,7 @@ export class Router extends DurableObject<Env> {
   private ownerAccess = new Recent<string, boolean>();
   private spend = new Recent<string, { account: string; spentUsd: number }>();
   private freeMinutes = new Recent<string, BlacksmithMinutes>();
+  private checklaneMinutes = new Recent<number, ChecklaneMinutes>();
   // Boat's plan (job starts, included VM time, whether it would start a job), from the
   // workspace's Boat connection (src/providers/boat-limits.ts), and the wallet each workspace's
   // jobs bill.
@@ -416,15 +418,20 @@ export class Router extends DurableObject<Env> {
           accountSpend(db, job.installationId, key),
         ),
       // Blacksmith's count only changes when the hourly sync lands; Groundbox's and Boat's are
-      // read live.
+      // read live. Checklane's is the job's own account's, from its spend, which a minute-old read
+      // covers.
       async (key) =>
         key === "groundbox"
           ? groundboxMinutes(await groundboxAccount())
           : key === "boat"
             ? boatMinutes((await boatReading()).reading)
-            : this.freeMinutes.get(job.workspaceId, SPEND_TTL_MS, () =>
-                blacksmithMinutes(db, job.workspaceId),
-              ),
+            : key === "checklane"
+              ? this.checklaneMinutes.get(job.installationId, SPEND_TTL_MS, () =>
+                  checklaneMinutes(db, job.installationId),
+                )
+              : this.freeMinutes.get(job.workspaceId, SPEND_TTL_MS, () =>
+                  blacksmithMinutes(db, job.workspaceId),
+                ),
       // Only Boat's plans cap job starts, and only its connection can say how many are left.
       async (key) => (key === "boat" ? this.boat.starts(readBoat) : null),
       // Only Groundbox's and Boat's connections say when they would hold a job.

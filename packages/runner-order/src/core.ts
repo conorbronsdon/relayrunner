@@ -54,11 +54,18 @@ export const hasSpendLimit = (key: RunnerKey) =>
   (SPEND_LIMIT_PROVIDERS as readonly string[]).includes(key);
 
 /**
- * The providers whose free minutes a step can stop at: GitHub's included minutes, and the free
- * minutes of Blacksmith and Groundbox and the included VM time of Boat (which need the provider connected in Settings › Providers
- * to count).
+ * The providers whose free minutes a step can stop at: GitHub's included minutes, the free
+ * minutes of Blacksmith and Groundbox and the included VM time of Boat (which need the provider
+ * connected in Settings › Providers to count), and Checklane's (counted from the jobs RelayRunner
+ * sees, with nothing to connect).
  */
-export const MINUTES_LIMIT_PROVIDERS = ["github", "blacksmith", "groundbox", "boat"] as const;
+export const MINUTES_LIMIT_PROVIDERS = [
+  "github",
+  "blacksmith",
+  "groundbox",
+  "boat",
+  "checklane",
+] as const;
 export type MinutesLimitProvider = (typeof MINUTES_LIMIT_PROVIDERS)[number];
 
 /** Whether a provider's step can take a minutes limit. */
@@ -70,7 +77,7 @@ export const hasMinutesLimit = (key: RunnerKey): key is MinutesLimitProvider =>
  * Boat's are the VM time its plan includes, counted in minutes of a `default` (4 vCPU) machine
  * and shown in dollars (BOAT_INCLUDED_MINUTE_USD).
  */
-export const FREE_MINUTES_PROVIDERS = ["blacksmith", "groundbox", "boat"] as const;
+export const FREE_MINUTES_PROVIDERS = ["blacksmith", "groundbox", "boat", "checklane"] as const;
 export type FreeMinutesProvider = (typeof FREE_MINUTES_PROVIDERS)[number];
 
 export const isFreeMinutesProvider = (key: string): key is FreeMinutesProvider =>
@@ -88,6 +95,8 @@ export const FREE_MINUTES: Record<FreeMinutesProvider, number> = {
   groundbox: 3_000,
   // The $20 plan's $20 of VM time.
   boat: Math.round(20 / (0.036 / 60)),
+  // Counted in 2-vCPU minutes, like Blacksmith's. https://checklane.sh/docs/billing/free-minutes
+  checklane: 3_000,
 };
 
 /**

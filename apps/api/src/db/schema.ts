@@ -402,6 +402,14 @@ export const machine = sqliteTable(
   ],
 );
 
+// Operator pings already posted from the operator-pings queue (src/operator/operator-pings.ts), by
+// what they were about, such as `signup:<user id>` or `first_machine:<workspace id>`, so a repeated
+// queue message posts nothing.
+export const operatorPingSent = sqliteTable("operator_ping_sent", {
+  key: text("key").primaryKey(),
+  sentAt: integer("sent_at", { mode: "timestamp_ms" }).notNull(),
+});
+
 // When each person first ran the Mac app (a hello with macAppVersion from a machine they own), so
 // operators hear about it once (src/operator/operator-pings.ts). Written by MachineLink the first
 // time one of their machines says hello from the Mac app.
@@ -1911,8 +1919,11 @@ export const evaluation = sqliteTable(
     provider: text("provider").notNull(),
     vcpus: integer("vcpus").notNull(),
     label: text("label").notNull(),
-    // The branch the workflow was dispatched on.
+    // The branch it runs on: the default branch, dispatched there, or a branch the CLI pushed.
     ref: text("ref").notNull(),
+    // On a pushed branch: the commit the CLI pushed, whose push run becomes attempt 1 instead of a
+    // dispatch. Null for a dispatched evaluation.
+    headSha: text("head_sha"),
     // How many attempts to run, one after another.
     runs: integer("runs").notNull(),
     runId: integer("run_id"),
@@ -1921,7 +1932,8 @@ export const evaluation = sqliteTable(
     attempt: integer("attempt").notNull().default(1),
     // dispatching: row written, waiting on GitHub's answer. waiting: the workflow has no
     // workflow_dispatch trigger yet (`error` no_dispatch); the next push to `ref` that runs it
-    // dispatches again. running: attempts going. done: every attempt finished. failed: an attempt
+    // dispatches again. With `headSha`, waiting is for the push run of that commit instead.
+    // running: attempts going. done: every attempt finished. failed: an attempt
     // failed or GitHub refused (see `error`). cancelled: stopped from the dashboard.
     state: text("state", {
       enum: ["dispatching", "waiting", "running", "done", "failed", "cancelled"],

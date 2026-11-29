@@ -14,8 +14,9 @@ use crate::history::duration;
 use crate::ui::{self, Style, paint};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::io::Read;
+use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
@@ -446,7 +447,7 @@ fn list(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i32
             "done" => "done".to_string(),
             "failed" => "failed".to_string(),
             "cancelled" => format!("stopped at {attempt} of {runs}"),
-            "waiting" => "waiting for workflow_dispatch".to_string(),
+            "waiting" => "waiting to start".to_string(),
             _ => format!("run {attempt} of {runs}"),
         };
         let age = crate::history::ago(now.saturating_sub(row["createdAt"].as_u64().unwrap_or(now)));
@@ -472,10 +473,11 @@ fn start(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i3
         .map(|(owner, _)| owner.to_string());
 
     // The provider: named, or picked from the ones an evaluation can run on.
-    let providers = get(credentials, "/providers", scope)?["providers"]
+    let mut providers = get(credentials, "/providers", scope)?["providers"]
         .as_array()
         .cloned()
         .unwrap_or_default();
+    providers.sort_by_key(|p| str_of(&p["name"]).to_lowercase());
     let ids: Vec<&str> = providers.iter().map(|p| str_of(&p["id"])).collect();
     let provider = match args.target.as_deref() {
         Some(wanted) => providers
@@ -708,16 +710,38 @@ fn start(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i3
         }
     };
     let title = workflow_title(workflow);
-    if workflow["relayed"] == json!(false) {
-        ui::warn(&format!(
-            "{title}'s jobs don't go through RelayRunner yet, so an evaluation can't steer them.\nRun `relayrunner init` in this repo to route them. Where they run today doesn't change."
+    // Not routed on the default branch: route it on a branch of its own (init::branch), which the
+    // evaluation runs from instead.
+    let mut branch = if workflow["relayed"] == json!(false) {
+        let path = str_of(&workflow["path"]);
+        ui::info(&format!(
+            "{title}'s jobs don't go through a relay on the default branch, so an evaluation can't steer them there.\nTo try {name} without changing the default branch, this routes {} on a branch of its own.",
+            file_of(path)
         ));
-        ui::outro(&format!(
-            "Then run `relayrunner benchmark {id} --workflow {}` again.",
-            file_of(str_of(&workflow["path"]))
-        ));
-        return Ok(NEEDS_YOU);
-    }
+        let cwd = std::env::current_dir().unwrap_or_default();
+        ui::spinner("Routing the workflow on a branch");
+        match crate::init::branch::prepare(&cwd, str_of(&workflow["repository"]), path, &id, &name)
+        {
+            Ok(prepared) => {
+                ui::stop_spinner(
+                    &format!("Routed {} on {}", file_of(path), prepared.branch),
+                    true,
+                );
+                ui::message(&prepared.summary);
+                for note in &prepared.notes {
+                    ui::warn(note);
+                }
+                Some(prepared)
+            }
+            Err(reason) => {
+                ui::stop_spinner("Couldn't route it on a branch", false);
+                ui::error(&reason);
+                return Ok(NEEDS_YOU);
+            }
+        }
+    } else {
+        None
+    };
 
     // Step 3: the size, then what happens.
     let sizes = provider["sizes"].as_array().cloned().unwrap_or_default();
@@ -744,18 +768,41 @@ fn start(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i3
                 ),
             )
         })?;
+    // Asked like the dashboard's size list, its default preselected, unless --vcpus or --yes
+    // already settled it or there's only the one size.
+    let size = if can_ask && !args.yes && args.vcpus.is_none() && sizes.len() > 1 {
+        let initial = sizes.iter().position(|s| s == size).unwrap_or(0);
+        let choices: Vec<ui::Choice> = sizes
+            .iter()
+            .map(|s| ui::Choice {
+                label: size_text(s),
+                hint: None,
+            })
+            .collect();
+        let index = ui::select("Which machine?", &choices, initial).ok_or_else(cancelled)?;
+        &sizes[index]
+    } else {
+        ui::step(&format!(
+            "Machine {} vCPU Linux{}",
+            size["vcpus"].as_u64().unwrap_or(wanted),
+            paint(Style::Gray, &format!(" · {}", str_of(&size["label"])))
+        ));
+        size
+    };
     let vcpus = size["vcpus"].as_u64().unwrap_or(wanted);
-    ui::step(&format!(
-        "Machine {vcpus} vCPU Linux{}",
-        paint(Style::Gray, &format!(" · {}", str_of(&size["label"])))
-    ));
     let total = workflow["medianMs"]
         .as_u64()
         .map(|ms| format!(", about {} in all", about(ms * 5)))
         .unwrap_or_default();
-    ui::message(&format!(
-        "{title} runs 5 times on {name} from the default branch{total}.\nSame commit each time: cold cache first, then warm. Nothing in the repo changes.\nThe runs bill to your {name} account."
-    ));
+    match &branch {
+        None => ui::message(&format!(
+            "{title} runs 5 times on {name} from the default branch{total}.\nSame commit each time: cold cache first, then warm. Nothing in the repo changes.\nThe runs bill to your {name} account."
+        )),
+        Some(b) => ui::message(&format!(
+            "Pushing {} starts {title}, and it runs 5 times on {name}{total}.\nSame commit each time: cold cache first, then warm. {} doesn't change.\nThe runs bill to your {name} account.",
+            b.branch, b.base
+        )),
+    }
     if !args.yes {
         if !can_ask {
             return Err(Error::new(
@@ -763,21 +810,75 @@ fn start(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i3
                 "Pass --yes to start an evaluation without being asked.",
             ));
         }
-        if ui::confirm("Start 5 runs?", true) != Some(true) {
-            return Err(cancelled());
+        match &branch {
+            None => {
+                if ui::confirm("Start 5 runs?", true) != Some(true) {
+                    return Err(cancelled());
+                }
+            }
+            // The diff can be long, so it's there to open rather than printed above the question.
+            Some(b) => loop {
+                let choices = [
+                    ui::Choice {
+                        label: format!("Push {} and start 5 runs", b.branch),
+                        hint: None,
+                    },
+                    ui::Choice {
+                        label: format!("Show the change to {}", file_of(str_of(&workflow["path"]))),
+                        hint: None,
+                    },
+                    ui::Choice {
+                        label: "Cancel".into(),
+                        hint: Some("nothing is pushed".into()),
+                    },
+                ];
+                match ui::select("Push the branch and start?", &choices, 0) {
+                    Some(0) => break,
+                    Some(1) => println!("{}\n", ui::colored_diff(&b.diff)),
+                    _ => return Err(cancelled()),
+                }
+            },
         }
     }
 
     // Step 4: start, then follow it.
-    let body = json!({
+    let mut body = json!({
         "repositoryId": workflow["repositoryId"],
         "workflowPath": workflow["path"],
         "workflowName": workflow["workflow"],
         "provider": id,
         "vcpus": vcpus,
     });
+    if let Some(b) = &branch {
+        // Started before the push, so the push run's first relay job finds the evaluation.
+        body["push"] = json!({ "branch": b.branch, "sha": b.sha });
+    }
+    let mut pushed = None;
     let evaluation = match call(credentials, "POST", "", scope, Some(&body))? {
-        Got::Ok(body) => str_of(&body["id"]).to_string(),
+        Got::Ok(body) => {
+            let evaluation = str_of(&body["id"]).to_string();
+            if let Some(b) = branch.take() {
+                ui::spinner(&format!("Pushing {}", b.branch));
+                match b.push() {
+                    Ok(p) => {
+                        ui::stop_spinner(&format!("Pushed {}", p.branch), true);
+                        pushed = Some(p);
+                    }
+                    Err(reason) => {
+                        ui::stop_spinner("Couldn't push the branch", false);
+                        let _ = call(
+                            credentials,
+                            "POST",
+                            &format!("/{}/cancel", encode(&evaluation)),
+                            scope,
+                            None,
+                        );
+                        return Err(Error::new("PUSH_FAILED", reason));
+                    }
+                }
+            }
+            evaluation
+        }
         Got::Refused(409, code, _) if code == "EVALUATION_ACTIVE" => {
             let running = get(credentials, &format!("?provider={}", encode(&id)), scope)
                 .ok()
@@ -814,24 +915,42 @@ fn start(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i3
         Got::Unclear(_) => return Err(failed("the workspace couldn't be told".into())),
     };
     let url = dashboard_url(&credentials.server, &id, &evaluation, &workspace_slug);
+    let delete_later = |branch: &str| {
+        format!("Delete the branch once it's done: git push origin --delete {branch}")
+    };
     if args.detach {
         if args.json {
-            println!("{}", json!({ "id": evaluation, "url": url }));
+            println!(
+                "{}",
+                json!({ "id": evaluation, "url": url, "branch": pushed.as_ref().map(|p| &p.branch) })
+            );
         } else {
+            let branch_line = pushed
+                .as_ref()
+                .map(|p| format!("\n   {}", delete_later(&p.branch)))
+                .unwrap_or_default();
             ui::outro(&format!(
-                "Started {evaluation}. Follow it with `relayrunner benchmark watch {evaluation}`.\n   {url}"
+                "Started {evaluation}. Follow it with `relayrunner benchmark watch {evaluation}`.\n   {url}{branch_line}"
             ));
         }
         return Ok(0);
     }
     ui::info(&format!("Started. Watch it in the dashboard too:\n{url}"));
-    Ok(watch(
-        credentials,
-        args,
-        scope,
-        &evaluation,
-        &workspace_slug,
-    ))
+    let code = watch(credentials, args, scope, &evaluation, &workspace_slug);
+    if let Some(p) = pushed {
+        // Its re-runs need the branch, so it goes only once the evaluation is over.
+        let over = get(credentials, &format!("/{}", encode(&evaluation)), scope)
+            .is_ok_and(|r| matches!(str_of(&r["state"]), "done" | "failed" | "cancelled"));
+        if over && can_ask && ui::confirm(&format!("Delete {}?", p.branch), true) == Some(true) {
+            match p.delete() {
+                Ok(()) => ui::step(&format!("Deleted {}", p.branch)),
+                Err(reason) => ui::warn(&format!("Couldn't delete {}: {reason}", p.branch)),
+            }
+        } else if !args.json {
+            ui::info(&delete_later(&p.branch));
+        }
+    }
+    Ok(code)
 }
 
 fn cancelled() -> Error {
@@ -911,24 +1030,43 @@ enum Key {
 /// a waiting dispatch again, and Ctrl-C leaves it running.
 struct Keys {
     rx: Option<Receiver<Key>>,
+    reader: Option<Reader>,
 }
 
-static RAW: Mutex<Option<ui::RawMode>> = Mutex::new(None);
+/// The thread reading keys for `Keys`. It reads the terminal unbuffered and without holding
+/// stdin's lock, and stops when dropped, so the next prompt gets the terminal to itself.
+struct Reader {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
 
-impl Keys {
-    fn start() -> Keys {
-        if !ui::can_ask() {
-            return Keys { rx: None };
-        }
-        let Some(raw) = ui::RawMode::start() else {
-            return Keys { rx: None };
-        };
-        *RAW.lock().unwrap() = Some(raw);
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut stdin = std::io::stdin().lock();
+impl Reader {
+    fn spawn(fd: libc::c_int, tx: mpsc::Sender<Key>) -> Reader {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = stop.clone();
+        let thread = std::thread::spawn(move || {
             let mut byte = [0u8; 1];
-            while stdin.read(&mut byte).unwrap_or(0) == 1 {
+            while !stopping.load(Ordering::Relaxed) {
+                let mut poll = libc::pollfd {
+                    fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                // 100ms at a time, so a drop never waits longer than that.
+                match unsafe { libc::poll(&mut poll, 1, 100) } {
+                    0 => continue,
+                    n if n < 0 => {
+                        if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+                        {
+                            continue;
+                        }
+                        break;
+                    }
+                    _ => {}
+                }
+                if unsafe { libc::read(fd, byte.as_mut_ptr().cast(), 1) } != 1 {
+                    break;
+                }
                 let key = match byte[0] {
                     b's' | b'S' => Key::Stop,
                     b'o' | b'O' => Key::Open,
@@ -941,7 +1079,42 @@ impl Keys {
                 }
             }
         });
-        Keys { rx: Some(rx) }
+        Reader {
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+static RAW: Mutex<Option<ui::RawMode>> = Mutex::new(None);
+
+impl Keys {
+    fn start() -> Keys {
+        let off = Keys {
+            rx: None,
+            reader: None,
+        };
+        if !ui::can_ask() {
+            return off;
+        }
+        let Some(raw) = ui::RawMode::start() else {
+            return off;
+        };
+        *RAW.lock().unwrap() = Some(raw);
+        let (tx, rx) = mpsc::channel();
+        Keys {
+            rx: Some(rx),
+            reader: Some(Reader::spawn(libc::STDIN_FILENO, tx)),
+        }
     }
 
     /// Waits up to `timeout` for a key. Without a terminal it just waits.
@@ -962,7 +1135,13 @@ impl Keys {
 
 impl Drop for Keys {
     fn drop(&mut self) {
-        RAW.lock().unwrap().take();
+        // Only the Keys that put the terminal in raw mode takes it out: one that never read keys
+        // (off the terminal, or the stand-in `start` builds) must leave a live one's raw mode on.
+        // Stop reading before the terminal leaves raw mode, so no key meant for what comes next
+        // is taken here.
+        if self.reader.take().is_some() {
+            RAW.lock().unwrap().take();
+        }
     }
 }
 
@@ -1067,8 +1246,11 @@ fn watch(
             finished_shown = done.len();
         }
 
+        // A branch evaluation waits for its push's run, which needs nothing from the person; only a
+        // dispatched one waits on a missing workflow_dispatch.
+        let pushed = report["headSha"].is_string();
         match state.as_str() {
-            "waiting" if !waiting_shown => {
+            "waiting" if !waiting_shown && !pushed => {
                 area.clear();
                 waiting_shown = true;
                 let path = str_of(&report["workflowPath"]);
@@ -1245,9 +1427,14 @@ fn live_lines(report: &Value, elapsed: Option<u64>) -> Vec<String> {
     // The first attempt that isn't done: the later ones are "waiting" until it ends.
     let Some(current) = attempts.iter().find(|a| str_of(&a["status"]) != "done") else {
         let what = match state {
-            "dispatching" => "Asking GitHub to start the run…",
-            "waiting" => "Waiting for workflow_dispatch on the default branch…",
-            _ => "Waiting for GitHub to queue the run…",
+            "dispatching" => "Asking GitHub to start the run…".to_string(),
+            "waiting" if report["headSha"].is_string() => format!(
+                "Waiting for the push to {} to start {}…",
+                str_of(&report["ref"]),
+                workflow_title(report)
+            ),
+            "waiting" => "Waiting for workflow_dispatch on the default branch…".to_string(),
+            _ => "Waiting for GitHub to queue the run…".to_string(),
         };
         return vec![format!("{}  {what}", paint(Style::Cyan, "◐"))];
     };
@@ -1877,6 +2064,15 @@ fn cause_text(kind: &str) -> Option<&'static str> {
 
 // ---- Small things --------------------------------------------------------------------------------
 
+/// A provider size as the dashboard's size list shows it: "4 vCPU Linux · boat".
+fn size_text(size: &Value) -> String {
+    format!(
+        "{} vCPU Linux · {}",
+        size["vcpus"].as_u64().unwrap_or(0),
+        str_of(&size["label"])
+    )
+}
+
 fn str_of(value: &Value) -> &str {
     value.as_str().unwrap_or("")
 }
@@ -1939,6 +2135,43 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_size_reads_as_the_dashboard_lists_it() {
+        let size = json!({ "vcpus": 8, "label": "boat-large" });
+        assert_eq!(size_text(&size), "8 vCPU Linux · boat-large");
+    }
+
+    // A reader left blocked on the terminal kept stdin's lock, so the prompt after "Boat's GitHub
+    // App is installed" waited on it forever. Dropping one now stops its thread, keys or none.
+    #[test]
+    fn a_dropped_key_reader_lets_go_of_the_terminal() {
+        let mut fds = [0; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let (tx, rx) = mpsc::channel();
+        let reader = Reader::spawn(fds[0], tx);
+        assert_eq!(unsafe { libc::write(fds[1], b"xs".as_ptr().cast(), 2) }, 2);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).ok(),
+            Some(Key::Stop)
+        );
+        let started = Instant::now();
+        drop(reader);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        // The thread is gone, so a key typed now is left for whoever reads next.
+        assert_eq!(unsafe { libc::write(fds[1], b"o".as_ptr().cast(), 1) }, 1);
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+        let mut byte = [0u8; 1];
+        assert_eq!(
+            unsafe { libc::read(fds[0], byte.as_mut_ptr().cast(), 1) },
+            1
+        );
+        assert_eq!(&byte, b"o");
+        unsafe {
+            libc::close(fds[0]);
+            libc::close(fds[1]);
+        }
+    }
 
     fn args(list: &[&str]) -> Result<Args, Error> {
         Args::parse(&list.iter().map(|s| s.to_string()).collect::<Vec<_>>())
@@ -2062,6 +2295,30 @@ mod tests {
         });
         let first = live_lines(&report, None).join("\n");
         assert!(first.contains("Run 2 of 5"), "{first}");
+    }
+
+    #[test]
+    fn a_branch_evaluation_waits_for_its_push_not_for_workflow_dispatch() {
+        let waiting = |head_sha: Value| {
+            live_lines(
+                &json!({
+                    "runs": 5,
+                    "state": "waiting",
+                    "ref": "relayrunner/benchmark-boat",
+                    "workflow": "CI",
+                    "headSha": head_sha,
+                    "attempts": [],
+                }),
+                None,
+            )
+            .join("\n")
+        };
+        let pushed = waiting(json!("0123456789abcdef0123456789abcdef01234567"));
+        assert!(
+            pushed.contains("Waiting for the push to relayrunner/benchmark-boat to start CI"),
+            "{pushed}"
+        );
+        assert!(waiting(Value::Null).contains("workflow_dispatch"));
     }
 
     fn sample(warm_ms: u64, warm_usd: f64, jobs: Value) -> Value {
