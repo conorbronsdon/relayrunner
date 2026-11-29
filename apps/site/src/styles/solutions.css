@@ -416,12 +416,18 @@ ol.sol-steps h3 {
   padding-top: clamp(48px, 7vw, 88px);
 }
 .int-hero h1 {
-  max-width: 820px;
   margin-top: 16px;
-  text-wrap: balance;
+  text-wrap: pretty;
   font-size: clamp(38px, 4.6vw, 62px);
   line-height: 1.04;
   letter-spacing: -0.04em;
+}
+.int-hero h1 span {
+  display: inline-block;
+}
+.int-hero .lede {
+  max-width: none;
+  text-wrap: pretty;
 }
 .int-index .kicker + .int-grid {
   margin-top: 16px;
