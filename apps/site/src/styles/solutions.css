@@ -798,6 +798,9 @@ ol.sol-steps h3 {
   align-items: start;
   margin-top: 40px;
 }
+.int-details-solo {
+  grid-template-columns: minmax(0, 1fr);
+}
 .int-facts,
 .int-prices,
 .int-billing {

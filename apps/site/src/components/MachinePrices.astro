@@ -1,0 +1,485 @@
+---
+/*
+ * Every runner a provider sells (the catalog in @relayrunner/providers), as a grid of systems by
+ * vCPUs or a chart of price against vCPUs, one line per system. The dashboard's provider pages
+ * show the same (apps/web/src/components/machine-prices.tsx), laid out by the same helpers.
+ */
+import { BASE_BOOK, type CatalogRow, runnerCatalog, sizeText } from "@relayrunner/providers";
+import {
+  CHART_H as H,
+  CHART_W as W,
+  catalogRows,
+  gridShade,
+  placed,
+  priceChart,
+  priceLayout,
+} from "@relayrunner/providers/price-grid";
+import { minuteText } from "@relayrunner/providers/runner-table";
+
+interface Props {
+  provider: string;
+}
+
+const { provider } = Astro.props;
+const catalog = runnerCatalog(BASE_BOOK, provider);
+const shown = priceLayout(catalogRows(catalog));
+const chart = priceChart(shown);
+const hasLarger = catalog.some((row) => row.runners.some((runner) => runner.larger));
+
+// One colour per system, the same in both views' legends (tokens below).
+const COLOR: Record<CatalogRow["platform"], string> = {
+  linux: "var(--mp-linux)",
+  arm: "var(--mp-arm)",
+  windows: "var(--mp-windows)",
+  "windows-arm": "var(--mp-windows-arm)",
+  macos: "var(--mp-macos)",
+  gpu: "var(--mp-gpu)",
+};
+
+type Cell = CatalogRow["runners"][number];
+const priceText = (usd: number | null) => (usd === null ? "—" : minuteText(usd));
+const title = (cell: Cell) => cell.name ?? "Larger runner, named by your org";
+/** "4 vCPU · 16 GB · Intel · $0.077 a minute". */
+const detail = (cell: Cell) =>
+  [sizeText(cell.size), cell.note, `${priceText(cell.usd)} a minute`].filter(Boolean).join(" · ");
+const sub = (cell: Cell, showSize: boolean) =>
+  showSize
+    ? [cell.size && `${cell.size.vcpus} vCPU`, cell.note].filter(Boolean).join(" · ")
+    : cell.note;
+const template = `grid-template-columns: 8.5rem repeat(${shown.columns.length}, minmax(4.5rem, 1fr))`;
+const dots = chart.rows.flatMap((row) =>
+  row.points.map((cell) => ({
+    cell,
+    system: row.name,
+    color: COLOR[row.platform],
+    cx: chart.x(cell.size.vcpus),
+    cy: chart.y(cell.usd),
+  })),
+);
+---
+
+{
+  catalog.length > 0 && (
+    <div class="mp" data-machine-prices data-view="grid">
+      <div class="mp-head">
+        <h3>Machine prices</h3>
+        <div class="int-seg" role="group" aria-label="Show prices as">
+          <button type="button" data-view="grid" aria-pressed="true">Grid</button>
+          <button type="button" data-view="chart" aria-pressed="false">Chart</button>
+        </div>
+      </div>
+
+      <div class="mp-card mp-grid-card" data-pane="grid">
+        <div class="mp-grid" style={template}>
+          <span class="mp-axis mp-sticky">vCPUs</span>
+          {shown.columns.map((vcpus) => <span class="mp-axis mp-col">{vcpus}</span>)}
+          {shown.rows.map((row) => {
+            const { slots, bySize } = placed(row.cells, shown.columns);
+            return (
+              <>
+                <span class="mp-system mp-sticky">
+                  <span class="mp-dot" style={`background:${COLOR[row.platform]}`} aria-hidden="true" />
+                  {row.name}
+                </span>
+                {slots.map((cell) => {
+                  if (!cell) return <span aria-hidden="true" />;
+                  const note = sub(cell, !bySize);
+                  return (
+                    <button
+                      type="button"
+                      class:list={["mp-cell", cell.larger && "mp-larger"]}
+                      style={`--tint:${cell.usd ? gridShade(cell.usd, shown.low, shown.high) : 0}%`}
+                      aria-label={`${title(cell)}: ${detail(cell)}`}
+                      data-title={title(cell)}
+                      data-mono={cell.name ? "" : undefined}
+                      data-detail={detail(cell)}
+                    >
+                      <span class="mp-price">{priceText(cell.usd)}</span>
+                      {note && <span class="mp-sub">{note}</span>}
+                    </button>
+                  );
+                })}
+              </>
+            );
+          })}
+        </div>
+      </div>
+
+      <div class="mp-card mp-chart-card" data-pane="chart" hidden>
+        <div class="mp-chart">
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            role="img"
+            aria-label="Price a minute against vCPUs, one line per system"
+          >
+            {chart.xTicks.map((n) => (
+              <g>
+                <line x1={chart.x(n)} x2={chart.x(n)} y1={chart.pad.top} y2={H - chart.pad.bottom} class="mp-rule" />
+                <text x={chart.x(n)} y={H - 8} text-anchor="middle" class="mp-tick">{n}</text>
+              </g>
+            ))}
+            {chart.yTicks.map((usd) => (
+              <g>
+                <line x1={chart.pad.left} x2={W - chart.pad.right} y1={chart.y(usd)} y2={chart.y(usd)} class="mp-rule" />
+                <text x={chart.pad.left - 8} y={chart.y(usd) + 4} text-anchor="end" class="mp-tick">${usd}</text>
+              </g>
+            ))}
+            {chart.rows.map((row) => {
+              const color = COLOR[row.platform];
+              const last = row.points.at(-1);
+              return (
+                <g>
+                  {row.ladder && (
+                    <polyline
+                      fill="none"
+                      stroke={color}
+                      stroke-width="2"
+                      points={row.points.map((p) => `${chart.x(p.size.vcpus)},${chart.y(p.usd)}`).join(" ")}
+                    />
+                  )}
+                  {row.points.map((p) => (
+                    <circle
+                      cx={chart.x(p.size.vcpus)}
+                      cy={chart.y(p.usd)}
+                      r={p.larger ? 3.5 : 4}
+                      fill={p.larger ? "var(--raised)" : color}
+                      stroke={color}
+                      stroke-width="2"
+                    />
+                  ))}
+                  {last && row.ladder && (
+                    <text x={chart.x(last.size.vcpus) + 10} y={row.labelY} fill={color} class="mp-line-name">
+                      {row.name}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+            <circle class="mp-halo" r="10" cx="-20" cy="-20" />
+          </svg>
+          <div class="mp-chart-tip" role="tooltip" hidden />
+          {dots.map((dot) => (
+            <template
+              data-dot
+              data-x={dot.cx}
+              data-y={dot.cy}
+              data-color={dot.color}
+            >
+              <span class="mp-tip-head">
+                <span class="mp-dot" style={`background:${dot.color}`} aria-hidden="true" />
+                <span class:list={[dot.cell.name && "mp-mono"]}>{title(dot.cell)}</span>
+                <span class="mp-muted">{dot.system}</span>
+              </span>
+              <span class="mp-muted">{detail(dot.cell)}</span>
+            </template>
+          ))}
+        </div>
+        {chart.others.length > 0 && (
+          <p class="mp-legend">
+            {chart.others.map((row) => (
+              <span>
+                <span class="mp-dot" style={`background:${COLOR[row.platform]}`} aria-hidden="true" />
+                {row.name}
+              </span>
+            ))}
+          </p>
+        )}
+      </div>
+
+      <p class="mp-notes">
+        <span data-note="grid">Price a minute. Darker costs more.</span>
+        <span data-note="chart" hidden>Price a minute against vCPUs. Both scales double each step.</span>
+        {hasLarger && (
+          <span class="mp-key">
+            <span class="mp-key-mark" aria-hidden="true" />
+            Larger runners, for Team and Enterprise plans. Not free in public repos.
+          </span>
+        )}
+      </p>
+      <slot />
+      <div class="mp-tip" role="tooltip" hidden />
+    </div>
+  )
+}
+
+<script>
+  // Grid/Chart toggle, and the chart's tooltip for the dot nearest the pointer.
+  const REACH = 32;
+  for (const root of document.querySelectorAll<HTMLElement>("[data-machine-prices]")) {
+    const buttons = root.querySelectorAll<HTMLButtonElement>(".mp-head button[data-view]");
+    const show = (view: string) => {
+      root.dataset.view = view;
+      for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset.view === view));
+      for (const el of root.querySelectorAll<HTMLElement>("[data-pane], [data-note]"))
+        el.hidden = (el.dataset.pane ?? el.dataset.note) !== view;
+    };
+    for (const button of buttons) button.addEventListener("click", () => show(button.dataset.view!));
+
+    // A grid cell's tooltip sits above it, outside the grid's scroller so the top row's isn't cut off.
+    const cellTip = root.querySelector<HTMLElement>(".mp-tip")!;
+    const showCell = (cell: HTMLElement) => {
+      const title = document.createElement("span");
+      title.textContent = cell.dataset.title!;
+      if (cell.dataset.mono !== undefined) title.className = "mp-mono";
+      const detail = document.createElement("span");
+      detail.className = "mp-muted";
+      detail.textContent = cell.dataset.detail!;
+      cellTip.replaceChildren(title, detail);
+      cellTip.hidden = false;
+      const at = cell.getBoundingClientRect();
+      const base = root.getBoundingClientRect();
+      const left = at.left - base.left + at.width / 2 - cellTip.offsetWidth / 2;
+      cellTip.style.left = `${Math.min(Math.max(left, 8), base.width - cellTip.offsetWidth - 8)}px`;
+      cellTip.style.top = `${at.top - base.top - cellTip.offsetHeight - 6}px`;
+    };
+    for (const cell of root.querySelectorAll<HTMLElement>(".mp-cell")) {
+      cell.addEventListener("pointerenter", () => showCell(cell));
+      cell.addEventListener("focus", () => showCell(cell));
+      cell.addEventListener("pointerleave", () => (cellTip.hidden = true));
+      cell.addEventListener("blur", () => (cellTip.hidden = true));
+    }
+    root.querySelector(".mp-grid-card")!.addEventListener("scroll", () => (cellTip.hidden = true));
+
+    const box = root.querySelector<HTMLElement>(".mp-chart")!;
+    const svg = box.querySelector("svg")!;
+    const tip = box.querySelector<HTMLElement>(".mp-chart-tip")!;
+    const halo = svg.querySelector<SVGCircleElement>(".mp-halo")!;
+    const dots = [...box.querySelectorAll<HTMLTemplateElement>("template[data-dot]")].map((t) => ({
+      t,
+      x: Number(t.dataset.x),
+      y: Number(t.dataset.y),
+    }));
+    const hide = () => {
+      tip.hidden = true;
+      halo.setAttribute("cx", "-20");
+    };
+    svg.addEventListener("pointermove", (event) => {
+      const rect = svg.getBoundingClientRect();
+      const vb = svg.viewBox.baseVal;
+      const px = ((event.clientX - rect.left) / rect.width) * vb.width;
+      const py = ((event.clientY - rect.top) / rect.height) * vb.height;
+      let best = dots[0];
+      let bestDistance = Infinity;
+      for (const dot of dots) {
+        const d = Math.hypot(dot.x - px, dot.y - py);
+        if (d < bestDistance) [best, bestDistance] = [dot, d];
+      }
+      const scale = rect.width / vb.width;
+      if (!best || bestDistance * scale > REACH) return hide();
+      halo.setAttribute("cx", String(best.x));
+      halo.setAttribute("cy", String(best.y));
+      halo.setAttribute("fill", best.t.dataset.color!);
+      tip.replaceChildren(best.t.content.cloneNode(true));
+      tip.hidden = false;
+      const left = Math.min(Math.max(best.x * scale - tip.offsetWidth / 2, 0), rect.width - tip.offsetWidth);
+      tip.style.left = `${left}px`;
+      tip.style.top = `${best.y * scale - tip.offsetHeight - 14}px`;
+    });
+    svg.addEventListener("pointerleave", (event) => event.pointerType !== "touch" && hide());
+  }
+</script>
+
+<style>
+  .mp {
+    --mp-linux: #2a78d6;
+    --mp-arm: #1baf7a;
+    --mp-windows: #eb6834;
+    --mp-windows-arm: #6250d6;
+    --mp-macos: var(--ink-2);
+    --mp-gpu: #e87ba4;
+    position: relative;
+    display: grid;
+    gap: 14px;
+    margin-top: 20px;
+    padding: 28px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--raised);
+  }
+  :global(:root[data-theme="dark"]) .mp {
+    --mp-linux: #3987e5;
+    --mp-arm: #199e70;
+    --mp-windows: #d95926;
+    --mp-windows-arm: #9085e9;
+    --mp-gpu: #d55181;
+  }
+  .mp-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .mp-head h3 {
+    font-size: 18px;
+  }
+  .mp-card[hidden],
+  .mp [hidden] {
+    display: none;
+  }
+  .mp-grid-card {
+    overflow-x: auto;
+  }
+  .mp-grid {
+    display: grid;
+    min-width: fit-content;
+    gap: 6px;
+  }
+  .mp-sticky {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--raised);
+  }
+  .mp-axis {
+    color: var(--mute);
+    font-size: 12px;
+  }
+  .mp-col {
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .mp-system {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-right: 8px;
+    font-size: 14px;
+  }
+  .mp-dot {
+    display: inline-block;
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+  }
+  .mp-cell {
+    position: relative;
+    display: grid;
+    align-content: space-between;
+    gap: 4px;
+    min-height: 56px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: color-mix(in oklab, var(--mp-linux) var(--tint), transparent);
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+    cursor: default;
+  }
+  .mp-larger {
+    border-style: dashed;
+  }
+  .mp-price {
+    font-size: 14px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .mp-sub {
+    color: var(--mute);
+    font-size: 12px;
+    line-height: 1.25;
+  }
+  .mp-tip,
+  .mp-chart-tip {
+    z-index: 5;
+    display: grid;
+    gap: 2px;
+    width: max-content;
+    max-width: 320px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--raised);
+    box-shadow: 0 8px 24px -12px rgb(0 0 0 / 0.35);
+    color: var(--ink);
+    font-size: 12px;
+    line-height: 1.35;
+    pointer-events: none;
+  }
+  .mp-tip,
+  .mp-chart-tip {
+    position: absolute;
+  }
+  .mp-tip-head {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    font-weight: 600;
+  }
+  .mp-tip-head .mp-muted {
+    margin-left: auto;
+    padding-left: 8px;
+    white-space: nowrap;
+  }
+  .mp-mono {
+    font-family: var(--mono);
+  }
+  .mp-muted {
+    color: var(--mute);
+    font-weight: 400;
+  }
+  .mp-chart {
+    position: relative;
+    max-width: 880px;
+  }
+  .mp-chart svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    touch-action: pan-y;
+  }
+  .mp-rule {
+    stroke: var(--line);
+  }
+  .mp-tick {
+    fill: var(--mute);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .mp-line-name {
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .mp-halo {
+    fill-opacity: 0.25;
+    pointer-events: none;
+  }
+  .mp-legend,
+  .mp-notes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    color: var(--mute);
+    font-size: 12px;
+  }
+  .mp-legend {
+    margin-top: 8px;
+  }
+  .mp-legend span,
+  .mp-key {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .mp-key-mark {
+    width: 10px;
+    height: 10px;
+    border: 1px dashed currentColor;
+    border-radius: 3px;
+  }
+  .mp[data-view="chart"] .mp-key-mark {
+    border: 2px solid currentColor;
+    border-radius: 999px;
+  }
+  .mp :global(p) {
+    color: var(--ink-2);
+    font-size: 14px;
+  }
+  @media (max-width: 640px) {
+    .mp {
+      padding: 18px;
+    }
+  }
+</style>

@@ -5,6 +5,14 @@ import {
   runnerSize,
   sizeText,
 } from "@relayrunner/providers";
+import {
+  CHART_H as H,
+  CHART_W as W,
+  gridShade,
+  placed,
+  priceChart,
+  priceLayout,
+} from "@relayrunner/providers/price-grid";
 import { minuteText } from "@relayrunner/providers/runner-table";
 import { useState } from "react";
 import {
@@ -64,46 +72,18 @@ interface Cell extends CatalogRunner {
   jobs: number;
 }
 
-/** The catalog with each runner's jobs, and the vCPU columns the grid shows. */
+/** The catalog with each runner's jobs, laid out as the grid and chart show it. */
 function layout(provider: string, catalog: CatalogRow[], runners: ProviderRunner[]) {
   const jobs = jobsByKey(provider, runners);
-  const rows = catalog.map((row) => ({
-    ...row,
-    cells: row.runners.map((runner): Cell => ({
-      ...runner,
-      jobs: jobs.get(matchKey(provider, runner.label)) ?? 0,
+  return priceLayout(
+    catalog.map(({ runners: cells, ...row }) => ({
+      ...row,
+      cells: cells.map((runner): Cell => ({
+        ...runner,
+        jobs: jobs.get(matchKey(provider, runner.label)) ?? 0,
+      })),
     })),
-  }));
-  // macOS comes in a machine or two, not a vCPU ladder: when its sizes aren't columns the other
-  // rows have, it fills columns in order instead.
-  const ladders = rows.filter((row) => row.platform !== "macos");
-  const columns = [
-    ...new Set(
-      (ladders.length ? ladders : rows).flatMap((row) =>
-        row.cells.flatMap((cell) => (cell.size ? [cell.size.vcpus] : [])),
-      ),
-    ),
-  ].sort((a, b) => a - b);
-  const prices = rows.flatMap((row) => row.cells.flatMap((cell) => (cell.usd ? [cell.usd] : [])));
-  return {
-    rows,
-    columns,
-    low: Math.min(...prices),
-    high: Math.max(...prices),
-  };
-}
-
-/** Where each of a row's runners goes in the grid, by column. */
-function placed(cells: Cell[], columns: number[]) {
-  const slots: (Cell | null)[] = columns.map(() => null);
-  const sizes = cells.map((cell) => cell.size?.vcpus);
-  const bySize =
-    new Set(sizes).size === cells.length && sizes.every((n) => n && columns.includes(n));
-  cells.forEach((cell, i) => {
-    const at = bySize ? columns.indexOf(cell.size!.vcpus) : i;
-    if (at < slots.length && !slots[at]) slots[at] = cell;
-  });
-  return { slots, bySize };
+  );
 }
 
 /** The provider's runners and their prices, as a grid or a chart. Null when it lists none. */
@@ -170,8 +150,7 @@ type Shown = ReturnType<typeof layout>;
 
 /** Systems down the side, vCPUs across the top, each runner's price in its cell. */
 function PriceGrid({ rows, columns, low, high }: Shown) {
-  const shade = (usd: number) =>
-    high > low ? 8 + (40 * Math.log(usd / low)) / Math.log(high / low) : 20;
+  const shade = (usd: number) => gridShade(usd, low, high);
   const template = { gridTemplateColumns: `8.5rem repeat(${columns.length}, minmax(4.5rem, 1fr))` };
   return (
     <TooltipProvider>
@@ -268,11 +247,6 @@ function RunnerTip({ cell }: { cell: Cell }) {
   );
 }
 
-// The chart's drawing area, in SVG units.
-const W = 720;
-const H = 300;
-const PAD = { left: 52, right: 104, top: 12, bottom: 28 };
-
 // How near the pointer has to come to a dot, in screen pixels, for its tooltip to show.
 const REACH = 32;
 
@@ -280,37 +254,7 @@ const REACH = 32;
 function PriceChart({ rows, low, high }: Shown) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<string | null>(null);
-  const sized = rows.map((row) => {
-    const points = row.cells
-      .filter((cell): cell is Cell & { usd: number; size: NonNullable<Cell["size"]> } =>
-        Boolean(cell.usd && cell.size),
-      )
-      .sort((a, b) => a.size.vcpus - b.size.vcpus);
-    // A line joins a row's runners only when they climb in size and price; macOS's machines and
-    // GitHub's two GPU runners stay dots.
-    const ladder =
-      points.length > 1 &&
-      points.every(
-        (p, i) =>
-          i === 0 || (p.size.vcpus > points[i - 1]!.size.vcpus && p.usd >= points[i - 1]!.usd),
-      );
-    return { ...row, points, ladder };
-  });
-  const vcpus = sized.flatMap((row) => row.points.map((p) => p.size.vcpus));
-  const minX = Math.min(...vcpus);
-  const maxX = Math.max(...vcpus, minX * 2);
-  const x = (n: number) =>
-    PAD.left + (Math.log(n / minX) / Math.log(maxX / minX)) * (W - PAD.left - PAD.right);
-  const top = Math.max(high, low * 2);
-  const y = (usd: number) =>
-    H - PAD.bottom - (Math.log(usd / low) / Math.log(top / low)) * (H - PAD.top - PAD.bottom);
-  const xTicks = doublings(minX, maxX);
-  const yTicks = priceTicks(low, top);
-  // Lines are named at their ends; rows that are only dots get a legend under the chart.
-  const labelY = spreadLabels(
-    sized.map((row) => (row.ladder ? y(row.points.at(-1)!.usd) + 4 : -Infinity)),
-  );
-  const others = sized.filter((row) => row.points.length && !row.ladder);
+  const { pad: PAD, x, y, rows: sized, xTicks, yTicks, others } = priceChart({ rows, low, high });
   const dots = sized.flatMap((row) =>
     row.points.map((cell) => ({
       key: `${row.name}|${cell.label}`,
@@ -385,7 +329,7 @@ function PriceChart({ rows, low, high }: Shown) {
               </text>
             </g>
           ))}
-          {sized.map((row, r) => {
+          {sized.map((row) => {
             const color = PLATFORM_COLORS[row.platform];
             const last = row.points.at(-1);
             return (
@@ -423,7 +367,7 @@ function PriceChart({ rows, low, high }: Shown) {
                 {last && row.ladder && (
                   <text
                     x={x(last.size.vcpus) + 10}
-                    y={labelY[r]}
+                    y={row.labelY}
                     fill={color}
                     className="text-[11px] font-medium"
                   >
@@ -489,32 +433,4 @@ function DotTip({ cell, system, color }: { cell: Cell; system: string; color: st
       />
     </>
   );
-}
-
-/** Label heights moved apart so no two lines' names overlap, each kept as near its line as it can. */
-function spreadLabels(ys: number[], gap = 13) {
-  const order = ys.map((y, i) => ({ y, i })).sort((a, b) => a.y - b.y);
-  for (let k = 1; k < order.length; k++) order[k]!.y = Math.max(order[k]!.y, order[k - 1]!.y + gap);
-  const out = [...ys];
-  for (const { y, i } of order) out[i] = y;
-  return out;
-}
-
-/** 1, 2, 4 … up to `max`, and `max` itself when it isn't a doubling (96). */
-function doublings(min: number, max: number) {
-  const ticks: number[] = [];
-  for (let n = min; n <= max; n *= 2) ticks.push(n);
-  if (ticks.at(-1) !== max) ticks.push(max);
-  return ticks;
-}
-
-/** Round prices between `low` and `high`: $0.001, $0.002, $0.005, $0.01 … */
-function priceTicks(low: number, high: number) {
-  const ticks: number[] = [];
-  for (let decade = 0.0001; decade < 10; decade *= 10)
-    for (const step of [1, 2, 5]) {
-      const usd = Number((decade * step).toPrecision(1));
-      if (usd >= low * 0.9 && usd <= high * 1.1) ticks.push(usd);
-    }
-  return ticks;
 }
