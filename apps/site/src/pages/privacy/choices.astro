@@ -1,0 +1,149 @@
+---
+// Where to turn analytics off, and why there's no cookie banner. Linked as "Privacy choices" from
+// the site's and the dashboard's footers. The choice is a cookie on the root domain
+// (@relayrunner/posthog-proxy/choice), so it covers the dashboard too.
+import BrandSymbol from "../../components/BrandSymbol.astro";
+import SiteFooter from "../../components/SiteFooter.astro";
+import Analytics from "../../components/Analytics.astro";
+import ThemeProvider from "../../components/ThemeProvider.astro";
+import "../../style.css";
+import "../../legal.css";
+
+const site = Astro.site!.origin;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <ThemeProvider />
+    <Analytics />
+    <title>Privacy choices · relayrunner</title>
+    <meta
+      name="description"
+      content="Turn analytics off for the RelayRunner website and dashboard, and see what we store in your browser."
+    />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b0d10" media="(prefers-color-scheme: dark)" />
+    <link rel="canonical" href={`${site}/privacy/choices`} />
+    <link rel="icon" href="/favicon.png" type="image/png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="wrap header-row">
+        <a class="brand" href="/" aria-label="relayrunner home">
+          <BrandSymbol />
+          relayrunner
+        </a>
+        <nav aria-label="Primary">
+          <ul class="nav-links">
+            <li><a href="/privacy">Privacy</a></li>
+            <li>
+              <a class="btn-ghost btn-sm" href="https://github.com/relayrunner/relayrunner"
+                >GitHub</a
+              >
+            </li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="wrap legal">
+      <h1>Privacy choices</h1>
+
+      <p class="intro">
+        There's no cookie banner here because we don't use cookies to track you. The only cookies we
+        set keep you signed in or remember a choice you made on this page.
+      </p>
+
+      <h2>Analytics</h2>
+      <p>
+        We count page views and a few actions, such as clicking through to sign up, with PostHog.
+        It stores nothing in your browser. On this website, PostHog counts visitors with a hash of
+        the IP address and browser that changes every day. In the dashboard, we link what you use
+        to your account so we can see which features help.
+      </p>
+      <p class="choice" data-choice>
+        <span data-choice-status>Analytics are on in this browser.</span>
+        <button type="button" class="btn-ghost btn-sm" data-choice-toggle>Turn off</button>
+      </p>
+      <p>
+        Your browser's Global Privacy Control setting counts as turning analytics off, and we
+        honor it automatically.
+      </p>
+
+      <h2>What we store in your browser</h2>
+      <ul>
+        <li>
+          <strong>Sign-in.</strong> The dashboard sets a session cookie to keep you signed in, and
+          a small <code>rr_signed_in</code> cookie so this website can show Open dashboard instead of
+          Sign in.
+        </li>
+        <li>
+          <strong>Your analytics choice.</strong> A <code>rr_analytics</code> cookie, only if you
+          turn analytics off, so the choice covers this website and the dashboard.
+        </li>
+        <li>
+          <strong>Your theme.</strong> Light or dark, if you picked one, in this browser's local
+          storage.
+        </li>
+      </ul>
+      <p>
+        None of these are used for advertising. The <a href="/privacy">Privacy Policy</a> covers
+        everything else we collect.
+      </p>
+    </main>
+
+    <SiteFooter />
+
+    <script>
+      import {
+        analyticsTurnedOff,
+        sendsGlobalPrivacyControl,
+        setAnalytics,
+      } from "@relayrunner/posthog-proxy/choice";
+
+      const status = document.querySelector<HTMLElement>("[data-choice-status]")!;
+      const toggle = document.querySelector<HTMLButtonElement>("[data-choice-toggle]")!;
+
+      function render() {
+        if (sendsGlobalPrivacyControl()) {
+          status.textContent = "Analytics are off: your browser sends Global Privacy Control.";
+          toggle.hidden = true;
+          return;
+        }
+        const off = analyticsTurnedOff();
+        status.textContent = off
+          ? "Analytics are off in this browser."
+          : "Analytics are on in this browser.";
+        toggle.textContent = off ? "Turn on" : "Turn off";
+      }
+
+      toggle.addEventListener("click", () => {
+        setAnalytics(analyticsTurnedOff());
+        render();
+      });
+      render();
+    </script>
+  </body>
+</html>
+
+<style>
+  .choice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 16px;
+    margin-top: 20px;
+    padding: 16px 20px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--raised);
+    color: var(--ink);
+  }
+</style>

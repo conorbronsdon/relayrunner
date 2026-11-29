@@ -13,6 +13,7 @@ const LINKS = [
   { label: "Download", href: DOWNLOAD_URL },
   { label: "GitHub App", href: "https://github.com/apps/relayrunner" },
   { label: "Privacy", href: LEGAL_LINKS.privacy.href },
+  { label: "Privacy choices", href: `${LEGAL_LINKS.privacy.href}/choices` },
   { label: "Terms", href: LEGAL_LINKS.terms.href },
 ];
 

@@ -1,15 +1,18 @@
 // PostHog in the dashboard. The landing site (apps/site/src/lib/analytics.ts) sends to the same
-// project and shares the ID cookie on the root domain, so a visitor's site pageviews and their
-// signup join up once identify() runs here.
+// project.
+//
+// Nothing is stored in the browser: PostHog keeps its ID in memory, so each page load starts
+// anonymous until identify() ties it to the signed-in user.
 //
 // Autocapture is off: the dashboard sends pageviews only. The funnel steps
 // (signup, App install, machine connected, first routed job) come from the API, which knows they
 // happened even when the tab is closed.
 //
-// Nothing names a domain: events go to /ingest on this origin (worker/index.ts forwards them) and
-// the cookie lands on whatever root domain serves the app. It only runs in production builds on
-// the live domain, not on localhost or workers.dev previews. Operators opt out, and the opt-out
-// cookie covers the landing site too.
+// Nothing names a domain: events go to /ingest on this origin (worker/index.ts forwards them). It
+// only runs in production builds on the live domain, not on localhost or workers.dev previews, and
+// not when the browser sends Global Privacy Control or the person turned analytics off on the
+// site's /privacy/choices page. Operators are turned off the same way, which covers the site too.
+import { analyticsAllowed, setAnalytics } from "@relayrunner/posthog-proxy/choice";
 import type { PostHog } from "posthog-js";
 import type { Session } from "@/lib/auth-client";
 
@@ -42,7 +45,9 @@ function withPostHog(fn: (posthog: PostHog) => void) {
 }
 
 export function startAnalytics() {
-  if (ready || !analyticsEnabled(location.hostname, import.meta.env.PROD)) return;
+  if (ready || !analyticsEnabled(location.hostname, import.meta.env.PROD) || !analyticsAllowed()) {
+    return;
+  }
   ready = whenIdle()
     .then(() => import("posthog-js"))
     .then(({ default: posthog }) => {
@@ -51,9 +56,10 @@ export function startAnalytics() {
         ui_host: "https://us.posthog.com",
         defaults: "2026-08-30",
         autocapture: false,
-        cross_subdomain_cookie: true,
-        opt_out_capturing_persistence_type: "cookie",
+        persistence: "memory",
         person_profiles: "identified_only",
+        // Checked per event, so turning analytics off (or an operator signing in) stops them at once.
+        before_send: (event) => (analyticsAllowed() ? event : null),
         disable_session_recording: true,
         disable_surveys: true,
       });
@@ -63,26 +69,24 @@ export function startAnalytics() {
 }
 
 /**
- * Ties this browser to the signed-in user (once per user, though the guards call it on every
- * navigation). Operators are opted out instead, so our own clicking around stays out of the data.
+ * Ties this page's events to the signed-in user (once per user, though the guards call it on every
+ * navigation). Operators turn analytics off instead, so our own clicking around stays out of the
+ * data.
  */
 export function identifyUser(user: Session["user"]) {
   if (!ready || identified === user.id) return;
   identified = user.id;
-  withPostHog((posthog) => {
-    if (user.role === "operator") {
-      posthog.opt_out_capturing();
-      return;
-    }
-    if (posthog.has_opted_out_capturing()) posthog.opt_in_capturing();
-    posthog.identify(user.id, { name: user.name });
-  });
+  if (user.role === "operator") {
+    setAnalytics(false);
+    return;
+  }
+  withPostHog((posthog) => posthog.identify(user.id, { name: user.name }));
 }
 
 /** Puts the user's events in their active workspace's group, for workspace-level analytics. */
 export function setWorkspace(workspace: { id: string; name: string; slug: string }) {
   withPostHog((posthog) => {
-    if (grouped === workspace.id || posthog.has_opted_out_capturing()) return;
+    if (grouped === workspace.id || !analyticsAllowed()) return;
     grouped = workspace.id;
     posthog.group("workspace", workspace.id, { name: workspace.name, slug: workspace.slug });
   });

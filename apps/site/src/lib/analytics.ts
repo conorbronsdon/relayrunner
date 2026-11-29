@@ -1,14 +1,17 @@
 /**
  * PostHog on the landing pages and docs. The dashboard (apps/web/src/lib/analytics.ts) sends to the
- * same project, so a visitor who goes on to sign up is one person from first page to first job.
+ * same project.
  *
- * Nothing here names a domain, so moving between relayrunner.app and relayrunner.dev needs no
- * change: events go to `/ingest` on whatever host serves the page (worker/index.ts forwards them to
- * PostHog), and the ID cookie is set on that host's root domain (`cross_subdomain_cookie`), which
- * the dashboard's subdomain shares.
+ * It's cookieless: PostHog stores nothing in the browser, and counts visitors with a hash its servers
+ * make from the IP address and browser, with a salt that changes daily. So there's no cookie banner,
+ * and a visitor counts once a day rather than once ever.
  *
- * It only runs on the real site: not in `astro dev`, not on localhost, and not on preview URLs.
+ * Events go to `/ingest` on whatever host serves the page (worker/index.ts forwards them to
+ * PostHog), so nothing here names a domain. It only runs on the real site (not in `astro dev`, on
+ * localhost or on preview URLs), and not at all when the browser sends Global Privacy Control or
+ * the visitor turned analytics off on /privacy/choices.
  */
+import { analyticsAllowed } from "@relayrunner/posthog-proxy/choice";
 import posthog from "posthog-js";
 
 /** The project's public token. It only lets a client send events, so it's fine in the bundle. */
@@ -33,17 +36,16 @@ function dashboardLink(target: EventTarget | null): HTMLAnchorElement | null {
 }
 
 export function startAnalytics() {
-  if (!analyticsEnabled(location.hostname, import.meta.env.PROD)) return;
+  if (!analyticsEnabled(location.hostname, import.meta.env.PROD) || !analyticsAllowed()) return;
   posthog.init(POSTHOG_TOKEN, {
     api_host: "/ingest",
     ui_host: "https://us.posthog.com",
     defaults: "2026-08-30",
-    // One ID across the site and app.<root>, and an operator's opt-out (set by the dashboard)
-    // applies here too.
-    cross_subdomain_cookie: true,
-    opt_out_capturing_persistence_type: "cookie",
-    // Anonymous visitors are counted without a person profile until they sign in.
-    person_profiles: "identified_only",
+    // Needs "Cookieless server hash mode" on in the PostHog project's settings.
+    cookieless_mode: "always",
+    person_profiles: "never",
+    // Turning analytics off on /privacy/choices stops events from that page on, too.
+    before_send: (event) => (analyticsAllowed() ? event : null),
     disable_session_recording: true,
     disable_surveys: true,
   });

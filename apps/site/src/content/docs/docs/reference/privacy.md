@@ -27,7 +27,11 @@ AI is on by default, and an owner or admin can turn it off. It reads job names a
 
 ## Who sees it
 
-Members of a workspace see its machines, runners, activity and usage. The maintainers who run the service can see accounts and workspaces when they need to, to support you or keep it running. Nothing is sold, and there's no third-party analytics.
+Members of a workspace see its machines, runners, activity and usage. The maintainers who run the service can see accounts and workspaces when they need to, to support you or keep it running. Nothing is sold.
+
+## Analytics
+
+The website and dashboard count page views and a few actions with PostHog, which stores nothing in your browser, so there's no cookie banner. You can turn analytics off on the [privacy choices](/privacy/choices) page, and browsers that send Global Privacy Control are left out automatically.
 
 ## Where it lives
 

@@ -53,7 +53,7 @@ const site = Astro.site!.origin;
     <main id="main" class="wrap legal">
       <h1>Privacy Policy</h1>
       {/* For a change people should agree to again, also bump LEGAL_VERSIONS.privacy (packages/activity/src/legal.ts). */}
-      <p class="updated">Last updated November 19, 2026</p>
+      <p class="updated">Last updated November 29, 2026</p>
 
       <p class="intro">
         RelayRunner is an open source project. This policy covers the hosted service its maintainers
@@ -196,12 +196,14 @@ const site = Astro.site!.origin;
 
       <h3>This website and cookies</h3>
       <p>
-        The dashboard uses one cookie to keep you signed in. The website and dashboard also use
+        The dashboard uses a cookie to keep you signed in. The website and dashboard also use
         PostHog, a product analytics service, to record page views and some actions, such as
-        clicking through to sign up. PostHog sets a first-party cookie with a random ID so visits
-        to the website and the dashboard count as one visitor. Once you sign in, we link that ID to
-        your RelayRunner account so we can see which features are used. We don't record your
-        screen or what you type, and we don't use these cookies for advertising.
+        clicking through to sign up. PostHog stores nothing in your browser. On the website, it
+        counts visitors with a hash of the IP address and browser that changes every day. In the
+        dashboard, we link these events to your RelayRunner account so we can see which features
+        are used. We don't record your screen or what you type. You can turn analytics off on the
+        <a href="/privacy/choices">privacy choices</a> page, and we treat your browser's Global
+        Privacy Control setting as turning them off.
       </p>
 
       <h2>How we use it</h2>
@@ -229,8 +231,8 @@ const site = Astro.site!.origin;
         </li>
         <li>
           <strong>PostHog</strong> (United States) receives the page views and product events
-          described above, with your account ID and the visitor's IP address, which it uses to
-          estimate a rough location.
+          described above, with your account ID in the dashboard and the visitor's IP address.
+          In the dashboard, PostHog uses the IP address to estimate a rough location.
         </li>
         <li>
           <strong>GitHub.</strong> RelayRunner is built on GitHub. We call GitHub's API for your
