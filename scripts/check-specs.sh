@@ -16,7 +16,7 @@ for cfg in */*.cfg; do
   spec=$(basename "$cfg" .cfg); spec=${spec%%_*}
   expect=$(sed -n 's/^\\\* expect: //p' "$cfg")
   out=$(cd "$dir" && java -XX:+UseParallelGC -jar "$JAR" -config "$(basename "$cfg")" -workers auto \
-    -cleanup -metadir "$(mktemp -d)" "$spec.tla" 2>&1 || true)
+    -noGenerateSpecTE -cleanup -metadir "$(mktemp -d)" "$spec.tla" 2>&1 || true)
   if grep -q "No error has been found" <<<"$out"; then got=pass
   else got=$(sed -n 's/^Error: Invariant \(.*\) is violated\./\1/p' <<<"$out" | head -1); fi
   if [ "$got" = "$expect" ]; then echo "ok    $cfg ($got)"
