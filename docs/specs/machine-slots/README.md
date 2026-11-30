@@ -13,17 +13,17 @@ pnpm check:specs     # needs Java 11+; downloads tla2tools.jar once
 
 ## What's modelled
 
-| Action in the spec | Code                                                                    |
-| ------------------ | ----------------------------------------------------------------------- |
-| `Reserve(r)`       | `MachineLink.reserve` → `takeHold` (routing.ts)                         |
-| `Send(r)`          | the `queued` webhook → Router claim → `MachineLink.run`                 |
-| `Lapse(r)`         | a hold's `until` passing (`ROUTE_HOLD_MS`, 10 min)                      |
+| Action in the spec | Code                                                                         |
+| ------------------ | ---------------------------------------------------------------------------- |
+| `Reserve(r)`       | `MachineLink.reserve` → `takeHold` (routing.ts)                              |
+| `Send(r)`          | the `queued` webhook → Router claim → `MachineLink.run`                      |
+| `Lapse(r)`         | a hold's `until` passing (`ROUTE_HOLD_MS`, 10 min)                           |
 | `Receive`          | `MachineLink.webSocketMessage` → `handleFrame` (machine-session.ts), `onJob` |
-| `CliRun`           | `start_job` in connection.rs: take a slot and send `status`, or refuse  |
-| `CliStarted(r)`    | the runner reports Started                                              |
-| `CliFinish(r)`     | the job ends, its slot frees                                            |
-| `Disconnect`       | the socket drops (deploy, Wi-Fi, sleep); messages in flight are lost    |
-| `Reconnect`        | the CLI reconnects and sends `hello`, then `status`                     |
+| `CliRun`           | `start_job` in connection.rs: take a slot and send `status`, or refuse       |
+| `CliStarted(r)`    | the runner reports Started                                                   |
+| `CliFinish(r)`     | the job ends, its slot frees                                                 |
+| `Disconnect`       | the socket drops (deploy, Wi-Fi, sleep); messages in flight are lost         |
+| `Reconnect`        | the CLI reconnects and sends `hello`, then `status`                          |
 
 The rules (invariants) TLC checks in every state:
 
@@ -34,12 +34,12 @@ The rules (invariants) TLC checks in every state:
 
 ## Results
 
-| Config           | What it allows                       | Result                    |
-| ---------------- | ------------------------------------ | ------------------------- |
-| `Base`           | no drops, no lapses                  | passes (2,115 states)     |
-| `Reconnect`      | the socket may drop and come back    | `NoWastedSend` broken     |
-| `ReconnectFixed` | the same, with the hello fix         | passes (15,780 states)    |
-| `Lapse`          | a hold may run out before its start  | `NoWastedSend` broken     |
+| Config           | What it allows                      | Result                 |
+| ---------------- | ----------------------------------- | ---------------------- |
+| `Base`           | no drops, no lapses                 | passes (2,115 states)  |
+| `Reconnect`      | the socket may drop and come back   | `NoWastedSend` broken  |
+| `ReconnectFixed` | the same, with the hello fix        | passes (15,780 states) |
+| `Lapse`          | a hold may run out before its start | `NoWastedSend` broken  |
 
 `NeverOverrun` holds in every config: the CLI's own check in `start_job` always refuses a job past
 its slots.
