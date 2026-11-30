@@ -2,9 +2,14 @@ import { readdirSync, readFileSync } from "node:fs";
 import { makeSignature } from "better-auth/crypto";
 import { expect } from "vitest";
 import { parseJsonc } from "../scripts/container-images.ts";
+import { forgetAiSettings } from "./ai/settings.ts";
 import { app } from "./app.ts";
 import { createAuth } from "./auth/auth.ts";
 import type { Env } from "./env.ts";
+import { forgetRunnerReleases } from "./machines/runner-releases.ts";
+import { forgetCatalog } from "./providers/provider-catalog.ts";
+import { forgetPriceBook } from "./providers/prices.ts";
+import { exportingInstallations } from "./telemetry/otlp.ts";
 import { createTestD1 } from "./testing-d1.ts";
 import { createTestR2 } from "./testing-r2.ts";
 
@@ -16,6 +21,14 @@ export async function createTestEnv({
   before,
   env: overrides,
 }: { before?: string; env?: Partial<Env> } = {}) {
+  // Each env is a new in-memory database, but a test file shares its module graph with the files
+  // beside it (vitest.config.ts), so the caches d1-cache.ts keeps per isolate still hold rows read
+  // from another file's database. Drop them, or a file reads settings and prices it never saved.
+  forgetAiSettings();
+  forgetCatalog();
+  forgetPriceBook();
+  forgetRunnerReleases();
+  exportingInstallations.forget();
   const env: Env = {
     ...vars,
     DB: createTestD1(),
