@@ -807,6 +807,24 @@ describe("mcp server", () => {
     expect(tools.result.tools.map((tool: { name: string }) => tool.name)).toContain("list_runs");
   });
 
+  // Prompts name tools in prose, so a renamed tool would leave them pointing at nothing.
+  test("example prompts only name tools that exist", async () => {
+    const { env } = fakeEnv();
+    const list = async <T>(method: string) =>
+      ((await (await rpc(env, { method })).json()) as { result: T }).result;
+    const { prompts } = await list<{ prompts: { name: string }[] }>("prompts/list");
+    const { tools } = await list<{ tools: { name: string }[] }>("tools/list");
+    const toolNames = tools.map((tool) => tool.name);
+    for (const { name } of prompts) {
+      const got = (await (
+        await rpc(env, { method: "prompts/get", params: { name, arguments: {} } })
+      ).json()) as { result: { messages: { content: { text: string } }[] } };
+      const named = got.result.messages[0].content.text.match(/\b(?:list|get)_[a-z_]+/g) ?? [];
+      expect(named.length, name).toBeGreaterThan(0);
+      for (const tool of named) expect(toolNames, `${name} names ${tool}`).toContain(tool);
+    }
+  });
+
   test("rate limits per user and workspace, and only takes POST", async () => {
     const { env } = fakeEnv({}, { limited: true });
     expect((await rpc(env, { method: "tools/list" })).status).toBe(429);

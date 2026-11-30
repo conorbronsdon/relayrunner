@@ -39,6 +39,9 @@ export interface FreeMinutes {
   cycleStart: string;
   // When the count was synced, or for Groundbox read.
   syncedAt: string | null;
+  // Blacksmith only: the minutes from jobs that asked for it by name instead of going through a
+  // relay, which a step's limit can't hold back, and the busiest of those jobs.
+  direct?: DirectMinutes;
   // Groundbox only: why it would hold jobs now, and its CI spend this month in dollars.
   held?: HeldReason | null;
   ciSpentUsd?: number | null;
@@ -108,6 +111,17 @@ export function allowanceResets(free: Pick<FreeMinutes, "cycleStart" | "resetsAt
 export function planName(provider: FreeMinutesProvider, free: FreeMinutes | null) {
   const plan = provider === "boat" && free?.planUsd ? dollars(free.planUsd) : free?.plan?.trim();
   return `${RUNNER_LABELS[provider]}'s ${plan ? `${plan} ` : ""}plan`;
+}
+
+/** Free minutes from jobs that skipped the router. Mirrors the API's DirectMinutes. */
+export interface DirectMinutes {
+  minutes: number;
+  jobs: {
+    repository: string | null;
+    workflow: string | null;
+    job: string | null;
+    minutes: number;
+  }[];
 }
 
 /** Whether the provider says its plan has no free minutes, so a minutes limit has nothing to count. */
