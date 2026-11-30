@@ -1,0 +1,234 @@
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=41389 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+TLC2 Version 2026.11.28.004411 (rev: 40a7882)
+Running breadth-first search Model-Checking with fp 38 and seed 3938096707843921787 with 4 workers on 4 cores with 3040MB heap and 64MB offheap memory [pid: 1556] (Linux 6.18.44-fc-v880 amd64, Ubuntu 21.0.13.1 64bit, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/claude-0/-home-user/e6207804-5b6c-5a04-9db7-c4a66a0efe13/scratchpad/rr/.specular-lite/router-drain-2026-11-30/MC.tla
+Parsing file /tmp/claude-0/-home-user/e6207804-5b6c-5a04-9db7-c4a66a0efe13/scratchpad/rr/.specular-lite/router-drain-2026-11-30/base.tla
+Parsing file /tmp/tlc-8458965712989220334/Naturals.tla (jar:file:/tmp/claude-0/-home-user/e6207804-5b6c-5a04-9db7-c4a66a0efe13/scratchpad/tla/tla2tools.jar!/tla2sany/StandardModules/Naturals.tla)
+Parsing file /tmp/tlc-8458965712989220334/FiniteSets.tla (jar:file:/tmp/claude-0/-home-user/e6207804-5b6c-5a04-9db7-c4a66a0efe13/scratchpad/tla/tla2tools.jar!/tla2sany/StandardModules/FiniteSets.tla)
+Parsing file /tmp/tlc-8458965712989220334/Sequences.tla (jar:file:/tmp/claude-0/-home-user/e6207804-5b6c-5a04-9db7-c4a66a0efe13/scratchpad/tla/tla2tools.jar!/tla2sany/StandardModules/Sequences.tla)
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module base
+Semantic processing of module MC
+Linting of module base
+Linting of module MC
+Starting... (2026-11-30 06:33:21)
+Computing initial states...
+Finished computing initial states: 2 distinct states generated at 2026-11-30 06:33:21.
+Error: Invariant OneMachine is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ ended = FALSE
+/\ mark = FALSE
+/\ asked = [alarm |-> {}, claim |-> {}, later |-> {}]
+/\ wait = TRUE
+/\ route = "none"
+/\ sent = {}
+/\ pc = [alarm |-> "idle", claim |-> "idle", later |-> "idle"]
+/\ snap = [ alarm |-> [mark |-> FALSE, has |-> FALSE],
+  claim |-> [mark |-> FALSE, has |-> FALSE],
+  later |-> [mark |-> FALSE, has |-> FALSE] ]
+/\ free = [m1 |-> FALSE, m2 |-> FALSE]
+/\ none = [alarm |-> FALSE, claim |-> FALSE, later |-> FALSE]
+
+State 2: <Free("m1") line 63, col 5 to line 65, col 74 of module base>
+/\ ended = FALSE
+/\ mark = FALSE
+/\ asked = [alarm |-> {}, claim |-> {}, later |-> {}]
+/\ wait = TRUE
+/\ route = "none"
+/\ sent = {}
+/\ pc = [alarm |-> "idle", claim |-> "idle", later |-> "idle"]
+/\ snap = [ alarm |-> [mark |-> FALSE, has |-> FALSE],
+  claim |-> [mark |-> FALSE, has |-> FALSE],
+  later |-> [mark |-> FALSE, has |-> FALSE] ]
+/\ free = [m1 |-> TRUE, m2 |-> FALSE]
+/\ none = [alarm |-> FALSE, claim |-> FALSE, later |-> FALSE]
+
+State 3: <Free("m2") line 63, col 5 to line 65, col 74 of module base>
+/\ ended = FALSE
+/\ mark = FALSE
+/\ asked = [alarm |-> {}, claim |-> {}, later |-> {}]
+/\ wait = TRUE
+/\ route = "none"
+/\ sent = {}
+/\ pc = [alarm |-> "idle", claim |-> "idle", later |-> "idle"]
+/\ snap = [ alarm |-> [mark |-> FALSE, has |-> FALSE],
+  claim |-> [mark |-> FALSE, has |-> FALSE],
+  later |-> [mark |-> FALSE, has |-> FALSE] ]
+/\ free = [m1 |-> TRUE, m2 |-> TRUE]
+/\ none = [alarm |-> FALSE, claim |-> FALSE, later |-> FALSE]
+
+State 4: <List("alarm") line 69, col 5 to line 72, col 70 of module base>
+/\ ended = FALSE
+/\ mark = FALSE
+/\ asked = [alarm |-> {}, claim |-> {}, later |-> {}]
+/\ wait = TRUE
+/\ route = "none"
+/\ sent = {}
+/\ pc = [alarm |-> "listed", claim |-> "idle", later |-> "idle"]
+/\ snap = [ alarm |-> [mark |-> FALSE, has |-> TRUE],
+  claim |-> [mark |-> FALSE, has |-> FALSE],
+  later |-> [mark |-> FALSE, has |-> FALSE] ]
+/\ free = [m1 |-> TRUE, m2 |-> TRUE]
+/\ none = [alarm |-> FALSE, claim |-> FALSE, later |-> FALSE]
+
+State 5: <Ask("alarm") line 76, col 5 to line 79, col 69 of module base>
+/\ ended = FALSE
+/\ mark = FALSE
+/\ asked = [alarm |-> {"m1", "m2"}, claim |-> {}, later |-> {}]
+/\ wait = TRUE
+/\ route = "none"
+/\ sent = {}
+/\ pc = [alarm |-> "asked", claim |-> "idle", later |-> "idle"]
+/\ snap = [ alarm |-> [mark |-> FALSE, has |-> TRUE],
+  claim |-> [mark |-> FALSE, has |-> FALSE],
+  later |-> [mark |-> FALSE, has |-> FALSE] ]
+/\ free = [m1 |-> TRUE, m2 |-> TRUE]
+/\ none = [alarm |-> FALSE, claim |-> FALSE, later |-> FALSE]
+
+State 6: <List("claim") line 69, col 5 to line 72, col 70 of module base>
+/\ ended = FALSE
+/\ mark = FALSE
+/\ asked = [alarm |-> {"m1", "m2"}, claim |-> {}, later |-> {}]
+/\ wait = TRUE
+/\ route = "none"
+/\ sent = {}
+/\ pc = [alarm |-> "asked", claim |-> "listed", later |-> "idle"]
+/\ snap = [ alarm |-> [mark |-> FALSE, has |-> TRUE],
+  claim |-> [mark |-> FALSE, has |-> TRUE],
+  later |-> [mark |-> FALSE, has |-> FALSE] ]
+/\ free = [m1 |-> TRUE, m2 |-> TRUE]
+/\ none = [alarm |-> FALSE, claim |-> FALSE, later |-> FALSE]
+
+State 7: <Reserve("alarm") line 84, col 5 to line 107, col 51 of module base>
+/\ ended = FALSE
+/\ mark = FALSE
+/\ asked = [alarm |-> {"m1", "m2"}, claim |-> {}, later |-> {}]
+/\ wait = FALSE
+/\ route = "m1"
+/\ sent = {}
+/\ pc = [alarm |-> "handoff", claim |-> "listed", later |-> "idle"]
+/\ snap = [ alarm |-> [mark |-> FALSE, has |-> TRUE],
+  claim |-> [mark |-> FALSE, has |-> TRUE],
+  later |-> [mark |-> FALSE, has |-> FALSE] ]
+/\ free = [m1 |-> FALSE, m2 |-> TRUE]
+/\ none = [alarm |-> FALSE, claim |-> FALSE, later |-> FALSE]
+
+State 8: <HandOff("alarm") line 111, col 5 to line 114, col 70 of module base>
+/\ ended = FALSE
+/\ mark = FALSE
+/\ asked = [alarm |-> {"m1", "m2"}, claim |-> {}, later |-> {}]
+/\ wait = FALSE
+/\ route = "m1"
+/\ sent = {"m1"}
+/\ pc = [alarm |-> "done", claim |-> "listed", later |-> "idle"]
+/\ snap = [ alarm |-> [mark |-> FALSE, has |-> TRUE],
+  claim |-> [mark |-> FALSE, has |-> TRUE],
+  later |-> [mark |-> FALSE, has |-> FALSE] ]
+/\ free = [m1 |-> FALSE, m2 |-> TRUE]
+/\ none = [alarm |-> FALSE, claim |-> FALSE, later |-> FALSE]
+
+State 9: <Ask("claim") line 76, col 5 to line 79, col 69 of module base>
+/\ ended = FALSE
+/\ mark = FALSE
+/\ asked = [alarm |-> {"m1", "m2"}, claim |-> {"m2"}, later |-> {}]
+/\ wait = FALSE
+/\ route = "m1"
+/\ sent = {"m1"}
+/\ pc = [alarm |-> "done", claim |-> "asked", later |-> "idle"]
+/\ snap = [ alarm |-> [mark |-> FALSE, has |-> TRUE],
+  claim |-> [mark |-> FALSE, has |-> TRUE],
+  later |-> [mark |-> FALSE, has |-> FALSE] ]
+/\ free = [m1 |-> FALSE, m2 |-> TRUE]
+/\ none = [alarm |-> FALSE, claim |-> FALSE, later |-> FALSE]
+
+State 10: <Reserve("claim") line 84, col 5 to line 107, col 51 of module base>
+/\ ended = FALSE
+/\ mark = FALSE
+/\ asked = [alarm |-> {"m1", "m2"}, claim |-> {"m2"}, later |-> {}]
+/\ wait = FALSE
+/\ route = "m1"
+/\ sent = {"m1"}
+/\ pc = [alarm |-> "done", claim |-> "nomachine", later |-> "idle"]
+/\ snap = [ alarm |-> [mark |-> FALSE, has |-> TRUE],
+  claim |-> [mark |-> FALSE, has |-> TRUE],
+  later |-> [mark |-> FALSE, has |-> FALSE] ]
+/\ free = [m1 |-> FALSE, m2 |-> TRUE]
+/\ none = [alarm |-> FALSE, claim |-> TRUE, later |-> FALSE]
+
+State 11: <NoMachine("claim") line 119, col 5 to line 138, col 57 of module base>
+/\ ended = FALSE
+/\ mark = TRUE
+/\ asked = [alarm |-> {"m1", "m2"}, claim |-> {"m2"}, later |-> {}]
+/\ wait = TRUE
+/\ route = "m1"
+/\ sent = {"m1"}
+/\ pc = [alarm |-> "done", claim |-> "done", later |-> "idle"]
+/\ snap = [ alarm |-> [mark |-> FALSE, has |-> TRUE],
+  claim |-> [mark |-> FALSE, has |-> TRUE],
+  later |-> [mark |-> FALSE, has |-> FALSE] ]
+/\ free = [m1 |-> FALSE, m2 |-> TRUE]
+/\ none = [alarm |-> FALSE, claim |-> TRUE, later |-> FALSE]
+
+State 12: <List("later") line 69, col 5 to line 72, col 70 of module base>
+/\ ended = FALSE
+/\ mark = TRUE
+/\ asked = [alarm |-> {"m1", "m2"}, claim |-> {"m2"}, later |-> {}]
+/\ wait = TRUE
+/\ route = "m1"
+/\ sent = {"m1"}
+/\ pc = [alarm |-> "done", claim |-> "done", later |-> "listed"]
+/\ snap = [ alarm |-> [mark |-> FALSE, has |-> TRUE],
+  claim |-> [mark |-> FALSE, has |-> TRUE],
+  later |-> [mark |-> TRUE, has |-> TRUE] ]
+/\ free = [m1 |-> FALSE, m2 |-> TRUE]
+/\ none = [alarm |-> FALSE, claim |-> TRUE, later |-> FALSE]
+
+State 13: <Ask("later") line 76, col 5 to line 79, col 69 of module base>
+/\ ended = FALSE
+/\ mark = TRUE
+/\ asked = [alarm |-> {"m1", "m2"}, claim |-> {"m2"}, later |-> {"m2"}]
+/\ wait = TRUE
+/\ route = "m1"
+/\ sent = {"m1"}
+/\ pc = [alarm |-> "done", claim |-> "done", later |-> "asked"]
+/\ snap = [ alarm |-> [mark |-> FALSE, has |-> TRUE],
+  claim |-> [mark |-> FALSE, has |-> TRUE],
+  later |-> [mark |-> TRUE, has |-> TRUE] ]
+/\ free = [m1 |-> FALSE, m2 |-> TRUE]
+/\ none = [alarm |-> FALSE, claim |-> TRUE, later |-> FALSE]
+
+State 14: <Reserve("later") line 84, col 5 to line 107, col 51 of module base>
+/\ ended = FALSE
+/\ mark = TRUE
+/\ asked = [alarm |-> {"m1", "m2"}, claim |-> {"m2"}, later |-> {"m2"}]
+/\ wait = FALSE
+/\ route = "m2"
+/\ sent = {"m1"}
+/\ pc = [alarm |-> "done", claim |-> "done", later |-> "handoff"]
+/\ snap = [ alarm |-> [mark |-> FALSE, has |-> TRUE],
+  claim |-> [mark |-> FALSE, has |-> TRUE],
+  later |-> [mark |-> TRUE, has |-> TRUE] ]
+/\ free = [m1 |-> FALSE, m2 |-> FALSE]
+/\ none = [alarm |-> FALSE, claim |-> TRUE, later |-> FALSE]
+
+State 15: <HandOff("later") line 111, col 5 to line 114, col 70 of module base>
+/\ ended = FALSE
+/\ mark = TRUE
+/\ asked = [alarm |-> {"m1", "m2"}, claim |-> {"m2"}, later |-> {"m2"}]
+/\ wait = FALSE
+/\ route = "m2"
+/\ sent = {"m1", "m2"}
+/\ pc = [alarm |-> "done", claim |-> "done", later |-> "done"]
+/\ snap = [ alarm |-> [mark |-> FALSE, has |-> TRUE],
+  claim |-> [mark |-> FALSE, has |-> TRUE],
+  later |-> [mark |-> TRUE, has |-> TRUE] ]
+/\ free = [m1 |-> FALSE, m2 |-> FALSE]
+/\ none = [alarm |-> FALSE, claim |-> TRUE, later |-> FALSE]
+
+83582 states generated, 37499 distinct states found, 10114 states left on queue.
+The depth of the complete state graph search is 15.
+Finished in 01s at (2026-11-30 06:33:21)

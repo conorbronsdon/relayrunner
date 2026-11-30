@@ -1,0 +1,26 @@
+[
+  {
+    "id": "D-1",
+    "scenario": 1,
+    "source": "apps/api/src/durable-objects/router.ts:623",
+    "claim": "noMachine's unlocked put resurrects a handed-off waiting entry; a later drain sends the job to a second machine",
+    "model": "MC_hunt_one_invariant.cfg violates OneMachine",
+    "status": "REPRODUCED"
+  },
+  {
+    "id": "D-2",
+    "scenario": 1,
+    "source": "apps/api/src/durable-objects/router.ts:627",
+    "claim": "the resurrected entry can be ended as no_machine after the job was sent",
+    "model": "MC_hunt_end_after_send.cfg violates NoEndAfterSend",
+    "status": "MASKED"
+  },
+  {
+    "id": "D-3",
+    "scenario": 2,
+    "source": "apps/api/src/durable-objects/router.ts:663",
+    "claim": "tellWaiting's final write can be the older count",
+    "model": "not modeled",
+    "status": "NEEDS MORE INFO"
+  }
+]

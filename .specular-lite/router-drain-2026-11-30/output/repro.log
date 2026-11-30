@@ -1,0 +1,11 @@
+
+ RUN  v5.1.0 /tmp/claude-0/-home-user/e6207804-5b6c-5a04-9db7-c4a66a0efe13/scratchpad/rr
+
+(node:1900) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  06:35:10
+   Duration  1.01s (import 63%, transform 29%, tests 8%, setup 1%)
+
