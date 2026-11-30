@@ -28,6 +28,7 @@
     "prepare": "husky",
     "check": "pnpm lint && pnpm knip && pnpm format:check && pnpm typecheck && pnpm test",
     "test:watch": "vitest watch",
+    "check:specs": "bash scripts/check-specs.sh",
     "deploy:webhooks": "pnpm --filter @relayrunner/webhooks run deploy",
     "deploy:agents": "pnpm --filter @relayrunner/agents run deploy",
     "deploy:api": "pnpm --filter @relayrunner/api run deploy",
