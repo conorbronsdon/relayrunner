@@ -174,6 +174,7 @@ export function RunnerOrderEditor({
   }
 
   const hasMachine = steps.some((step) => step.key === "machine");
+  const onCount = steps.filter((step) => !step.skipped).length;
   function addStep(key: RunnerKey) {
     // A provider already in the order comes back capped, ready to be the next tier.
     const again = steps.some((step) => step.key === key);
@@ -205,6 +206,7 @@ export function RunnerOrderEditor({
                     }
                     index={index}
                     count={steps.length}
+                    lastOn={!step.skipped && onCount === 1}
                     verdict={preview.steps[index]}
                     editable={editable}
                     accounts={accounts}
@@ -378,6 +380,7 @@ function StepCard({
   unreachable,
   index,
   count,
+  lastOn,
   verdict,
   editable,
   accounts,
@@ -397,6 +400,8 @@ function StepCard({
   unreachable: string | null;
   index: number;
   count: number;
+  /** The only step turned on: turning it off too would leave nothing to take a job. */
+  lastOn: boolean;
   verdict: StepVerdict | undefined;
   editable: boolean;
   accounts: AccountUsage[];
@@ -568,6 +573,18 @@ function StepCard({
                     Move down
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
+                  {step.skipped ? (
+                    <DropdownMenuItem onSelect={() => onChange(withoutSkipped(step))}>
+                      Use again
+                    </DropdownMenuItem>
+                  ) : (
+                    <DropdownMenuItem
+                      disabled={lastOn}
+                      onSelect={() => onChange({ ...step, skipped: true })}
+                    >
+                      Skip for now
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem
                     variant="destructive"
                     disabled={count === 1}
@@ -606,6 +623,12 @@ function StepCard({
       </div>
     </li>
   );
+}
+
+/** The step turned back on, with no `skipped` key left in the saved order. */
+function withoutSkipped(step: RunnerStep): RunnerStep {
+  const { skipped: _, ...rest } = step;
+  return rest;
 }
 
 /** Whether a step is a hosted provider the org hasn't installed. False when we can't tell. */

@@ -673,6 +673,7 @@ import {
   type ProviderHeld,
   spendText,
   startLimitText,
+  turnedOffText,
   type SkipReason,
   type SpendUsage,
   type StartLimit,
@@ -882,7 +883,8 @@ export async function decideRoute(
   const notInOrder = RUNNER_KEYS.filter((key) => !inOrder.has(key) && job[key].length > 0);
   for (const step of order.steps) {
     const { key } = step;
-    if (key === "machine") {
+    if (step.skipped) skipped.push({ key, reason: "turned_off" });
+    else if (key === "machine") {
       if (job.machine.length === 0) skipped.push({ key, reason: "not_configured" });
       else if (!job.private) skipped.push({ key, reason: "public_repo" });
       else {
@@ -1083,6 +1085,8 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return `${RUNNER_LABELS[key]} isn't picking up jobs`;
         case "no_size":
           return noSizeText(key, vcpus, platform);
+        case "turned_off":
+          return turnedOffText(RUNNER_LABELS[key]);
       }
     },
   );

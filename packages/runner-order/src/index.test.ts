@@ -32,6 +32,13 @@ describe("runnerOrderSchema", () => {
     expect(result.error?.issues[0]?.message).toBe("Add at least one provider.");
   });
 
+  test("a step can be turned off, as long as one stays on", () => {
+    const off = { steps: [{ key: "machine", skipped: true }, { key: "github" }] };
+    expect(runnerOrderSchema.parse(off)).toEqual(off);
+    const allOff = runnerOrderSchema.safeParse({ steps: [{ key: "github", skipped: true }] });
+    expect(allOff.error?.issues[0]?.message).toBe("Keep at least one step turned on.");
+  });
+
   test("rejects Self-hosted listed twice", () => {
     const result = runnerOrderSchema.safeParse({
       steps: [{ key: "machine" }, { key: "github" }, { key: "machine" }],
@@ -189,6 +196,21 @@ describe("auto relays", () => {
     expect(preferFirst(order, null)).toBe(order);
     expect(preferFirst(order, "machine")).toBe(order);
     expect(preferFirst(order, "namespace")).toBe(order);
+  });
+
+  test("preferFirst moves the first step that's on, not one turned off", () => {
+    const order: RunnerOrder = {
+      steps: [
+        { key: "blacksmith", limit: { percent: 80 }, skipped: true },
+        { key: "github" },
+        { key: "blacksmith" },
+      ],
+    };
+    expect(preferFirst(order, "blacksmith").steps).toEqual([
+      { key: "blacksmith" },
+      { key: "blacksmith", limit: { percent: 80 }, skipped: true },
+      { key: "github" },
+    ]);
   });
 
   test("preferFirst moves only a repeated provider's first step", () => {
