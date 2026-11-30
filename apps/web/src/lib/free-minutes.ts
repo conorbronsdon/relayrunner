@@ -8,7 +8,7 @@ import {
   RUNNER_LABELS,
 } from "@relayrunner/runner-order";
 import { api } from "./api";
-import { utcShortDate } from "./time-zone";
+import { monthReset, utcShortDate } from "./time-zone";
 
 // A hosted provider's free minutes this month (GET /api/providers/<provider>/minutes), counted
 // from the workspace's connection in Settings › Providers: Blacksmith's from its hourly usage
@@ -103,8 +103,7 @@ export function allowanceTotal(provider: FreeMinutesProvider, free?: FreeMinutes
 /** The day the allowance next resets: Boat's period end, else the next UTC month: "Dec 1". */
 export function allowanceResets(free: Pick<FreeMinutes, "cycleStart" | "resetsAt">) {
   if (free.resetsAt) return utcShortDate(free.resetsAt);
-  const start = new Date(free.cycleStart);
-  return utcShortDate(new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1)));
+  return monthReset(free.cycleStart);
 }
 
 /** "Groundbox's sponsored plan", "Boat's $20 plan", or "Boat's plan" when the plan wasn't given. */
