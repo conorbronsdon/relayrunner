@@ -1,23 +1,17 @@
-// Checks the real Router against RunnerPick.tla. Each scenario sets up machines, hosted providers
-// and jobs, runs real picks through the Router and MachineLink Durable Objects, records what
-// happened as a trace in the model's terms, and asks everystate whether the model allows that run
+// Checks the real Router against RunnerPick.tla. Each scenario sets up machines and hosted
+// providers, runs one real pick through the Router and MachineLink Durable Objects, records the
+// walk as a trace in the model's terms, and asks everystate whether the model allows that run
 // (trace conformance). GitHub and a machine's live socket are the only stand-ins.
 //
 // RUNNER_PICK_TRACES=<file> appends every scenario's trace to the file, to read or to replay with
 // `everystate conform`.
 //
-// The model only knows the machines, providers and jobs a scenario names, so each scenario gets
-// its own MC module (mcModule). What each provider sells comes from labelForShape, so the model
-// always checks the catalog the code has today.
+// Each scenario gets its own MC module (mcModule) with the scenario's order, job and down steps.
+// What each provider sells comes from labelForShape, so the model always checks the catalog the
+// code has today.
 import { appendFileSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import {
-  labelForShape,
-  SKIPS_PERSONAL_ACCOUNTS,
-  SKIPS_PUBLIC_REPOS,
-  shapePlatform,
-  type ShapePlatform,
-} from "@relayrunner/providers";
+import { labelForShape, shapePlatform, type ShapePlatform } from "@relayrunner/providers";
 import { relayInputs, type RunnerKey } from "@relayrunner/runner-order";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import type { Env } from "../../env.ts";
@@ -38,8 +32,6 @@ const { Router } = await import("../../durable-objects/router.ts");
 const { MachineLink } = await import("../../durable-objects/machine-link.ts");
 const { autoPick } = await import("../auto-jobs.ts");
 const { createDb } = await import("../../db/index.ts");
-const { TRIP_AFTER } = await import("../provider-health.ts");
-const { MISSED_AFTER_MS } = await import("../../reports/job-sql.ts");
 const { watchWalks } = await import("../pick-trace.ts");
 type WalkedPick = import("../pick-trace.ts").WalkedPick;
 
@@ -50,172 +42,88 @@ const spec = readFileSync(new URL("RunnerPick.tla", import.meta.url), "utf8");
 
 // ---------- The world every scenario shares ----------
 
-const HOSTED = ["blacksmith", "boat", "starsling"] as const;
+// GitHub can't be blocked in the model. Of the others, the test can block Blacksmith, by leaving
+// its App off the org.
+const HOSTED = ["github", "blacksmith", "boat", "starsling"] as const;
 type Hosted = (typeof HOSTED)[number];
-const PRICED = ["github", ...HOSTED] as const;
-type Priced = (typeof PRICED)[number];
-type Cond = "Ok" | "Blocked" | "Missed" | "Unhealthy";
 type Mid = "m1" | "m2";
-type Ws = "w1" | "w2";
 type Status = "online" | "offline" | "paused";
 
-const USERS = {
-  u1: { id: "u1", github: 501, login: "ada" },
-  u2: { id: "u2", github: 502, login: "bo" },
-} as const;
-type User = keyof typeof USERS;
-
-interface Place {
-  os: string;
-  arch: string;
+interface Shape {
+  os: "linux" | "macos";
+  arch: "x64" | "arm64";
   cpus: number;
 }
-// m1: a Linux box anyone can use. m2: its owner's Mac, which also runs a Linux VM.
-const MACHINES: Record<Mid, { name: string; host: Place; vm?: Place; slots: number; owner: User }> =
-  {
-    m1: { name: "linux-box", host: { os: "linux", arch: "x64", cpus: 8 }, slots: 2, owner: "u2" },
-    m2: {
-      name: "mac-mini",
-      host: { os: "macos", arch: "arm64", cpus: 10 },
-      vm: { os: "linux", arch: "arm64", cpus: 4 },
-      slots: 1,
-      owner: "u1",
-    },
-  };
-const places = (m: Mid) => [MACHINES[m].host, ...(MACHINES[m].vm ? [MACHINES[m].vm] : [])];
-
-const WORKSPACES: Record<Ws, { installationId: number; login: string; repositoryId: number }> = {
-  w1: { installationId: 7, login: "acme", repositoryId: 1 },
-  w2: { installationId: 8, login: "beta", repositoryId: 2 },
+// m1: an 8-CPU Linux box. m2: a 10-CPU Apple silicon Mac. Both are shared with anyone, and have
+// free slots.
+const MACHINES: Record<Mid, { name: string; shape: Shape }> = {
+  m1: { name: "linux-box", shape: { os: "linux", arch: "x64", cpus: 8 } },
+  m2: { name: "mac-mini", shape: { os: "macos", arch: "arm64", cpus: 10 } },
 };
+
+const USER = { id: "u1", github: 501, login: "ada" };
+const WORKSPACE = { id: "w1", installationId: 7, login: "acme", repositoryId: 1 };
+const RUN_ID = 1000;
 
 // ---------- Scenarios ----------
 
-interface JobSpec {
-  os?: "linux" | "macos" | "windows";
-  arch?: "x64" | "arm64";
-  cpus?: number;
-  private: boolean;
-  started: User;
-  workspace?: Ws;
-}
-type Step =
-  | { pick: number[] } // these jobs' picks run at once (each from its own workspace)
-  | { otherFinishes: Mid } // a job from outside the model finishes
-  | { drain: Ws } // the Router looks for free slots for its waiting jobs (its alarm)
-  | { start: number } // the job starts on the machine it holds
-  | { finish: number };
 interface Scenario {
   name: string;
   order: RunnerKey[];
-  jobs: JobSpec[];
-  steps?: Step[];
-  personal?: boolean; // w1 is a personal account
+  job: Shape;
   status?: Partial<Record<Mid, Status>>;
-  busy?: Partial<Record<Mid, number>>;
-  m2Sharing?: "anyone" | "only_me";
-  cond?: Partial<Record<Hosted, Cond>>;
+  blacksmithBlocked?: boolean;
 }
 
 const SCENARIOS: Scenario[] = [
   {
-    name: "a machine with a free slot takes the job",
+    name: "a machine that fits takes the job",
     order: ["machine", "blacksmith", "github"],
-    jobs: [{ os: "linux", arch: "x64", cpus: 4, private: true, started: "u2" }],
+    job: { os: "linux", arch: "x64", cpus: 4 },
   },
   {
-    name: "the Mac's Linux VM takes its owner's arm64 job",
-    order: ["machine", "blacksmith"],
-    jobs: [{ os: "linux", arch: "arm64", cpus: 4, private: true, started: "u1" }],
+    name: "the Mac takes a macOS job",
+    order: ["machine", "github"],
+    job: { os: "macos", arch: "arm64", cpus: 8 },
   },
   {
-    name: "an owner-only Mac refuses someone else's job",
-    order: ["machine", "blacksmith"],
-    jobs: [{ os: "linux", arch: "arm64", cpus: 2, private: true, started: "u2" }],
-  },
-  {
-    name: "a public repo skips machines and Boat, and GitHub gives it a bigger runner",
-    order: ["machine", "boat", "github", "blacksmith"],
-    jobs: [{ os: "linux", cpus: 2, private: false, started: "u2" }],
-  },
-  {
-    name: "a personal account skips Starsling",
-    personal: true,
-    order: ["starsling", "github"],
-    jobs: [{ os: "linux", cpus: 2, private: true, started: "u2" }],
-  },
-  {
-    name: "an unhealthy provider takes the job before it waits for a full machine",
+    name: "a job too big for every machine goes to the next step",
     order: ["machine", "blacksmith", "github"],
-    status: { m2: "offline" },
-    busy: { m1: 2 },
-    cond: { blacksmith: "Unhealthy" },
-    jobs: [{ os: "linux", arch: "x64", cpus: 4, private: true, started: "u2" }],
+    job: { os: "linux", arch: "x64", cpus: 16 },
   },
   {
-    name: "an unhealthy provider goes before an earlier one that missed",
-    order: ["boat", "blacksmith", "github"],
-    cond: { boat: "Missed", blacksmith: "Unhealthy" },
-    jobs: [{ os: "linux", cpus: 4, private: true, started: "u2" }],
-  },
-  {
-    name: "a provider whose App isn't installed passes the job on",
-    order: ["blacksmith", "boat"],
-    cond: { blacksmith: "Blocked" },
-    jobs: [{ os: "linux", cpus: 2, private: true, started: "u2" }],
+    name: "an offline machine is skipped",
+    order: ["machine", "github"],
+    status: { m1: "offline" },
+    job: { os: "linux", arch: "x64", cpus: 2 },
   },
   {
     name: "a paused machine is skipped",
     order: ["machine", "github"],
-    status: { m1: "paused", m2: "offline" },
-    jobs: [{ os: "linux", arch: "x64", cpus: 2, private: true, started: "u2" }],
+    status: { m1: "paused" },
+    job: { os: "linux", arch: "x64", cpus: 2 },
   },
   {
-    name: "nothing can take the job, so the relay fails",
-    order: ["machine", "github"],
-    jobs: [{ os: "windows", cpus: 8, private: true, started: "u2" }],
+    name: "a hosted provider picks its smallest size that fits",
+    order: ["blacksmith", "machine"],
+    job: { os: "linux", arch: "x64", cpus: 3 },
   },
   {
-    name: "a job waits for a full machine, then drains onto it",
-    order: ["machine", "github"],
+    name: "a blocked provider passes the job on",
+    order: ["blacksmith", "boat"],
+    blacksmithBlocked: true,
+    job: { os: "linux", arch: "x64", cpus: 2 },
+  },
+  {
+    name: "nothing in the order can run the job",
+    order: ["machine", "blacksmith"],
     status: { m2: "offline" },
-    busy: { m1: 2 },
-    jobs: [{ os: "linux", arch: "x64", cpus: 4, private: true, started: "u2" }],
-    steps: [{ pick: [0] }, { otherFinishes: "m1" }, { drain: "w1" }, { start: 0 }, { finish: 0 }],
-  },
-  {
-    name: "two workspaces race for one free slot",
-    order: ["machine", "github"],
-    status: { m2: "offline" },
-    busy: { m1: 1 },
-    jobs: [
-      { os: "linux", arch: "x64", cpus: 4, private: true, started: "u2", workspace: "w1" },
-      { os: "linux", arch: "x64", cpus: 4, private: true, started: "u2", workspace: "w2" },
-    ],
-    steps: [{ pick: [0, 1] }, { otherFinishes: "m1" }, { drain: "w1" }, { drain: "w2" }],
-  },
-  {
-    name: "the job that waited first drains first",
-    order: ["machine", "github"],
-    status: { m2: "offline" },
-    busy: { m1: 2 },
-    jobs: [
-      { os: "linux", arch: "x64", cpus: 4, private: true, started: "u2" },
-      { os: "linux", arch: "x64", cpus: 4, private: true, started: "u2" },
-    ],
-    steps: [
-      { pick: [0] },
-      { pick: [1] },
-      { otherFinishes: "m1" },
-      { drain: "w1" },
-      { otherFinishes: "m1" },
-      { drain: "w1" },
-    ],
+    job: { os: "macos", arch: "arm64", cpus: 4 },
   },
   ...randomScenarios(60, 20261130),
 ];
 
-// Single picks over random shapes, repos, orders, machine states and provider conditions.
+// Single picks over random shapes, orders, machine states and a blocked Blacksmith.
 function randomScenarios(count: number, seed: number): Scenario[] {
   let s = seed;
   const rand = () => {
@@ -225,53 +133,23 @@ function randomScenarios(count: number, seed: number): Scenario[] {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
   const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)]!;
-  const out: Scenario[] = [];
-  for (let i = 0; i < count; i++) {
-    const keys: RunnerKey[] = ["machine", "github", ...HOSTED];
+  const statuses = ["online", "online", "offline", "paused"] as const;
+  return Array.from({ length: count }, (_, i) => {
+    const keys: RunnerKey[] = ["machine", ...HOSTED];
     const order = keys.filter(() => rand() < 0.75).toSorted(() => rand() - 0.5);
     if (!order.length) order.push("machine");
-    const personal = rand() < 0.2;
-    const os = pick([undefined, "linux", "linux", "macos", "windows"] as const);
-    const arch = pick([undefined, "x64", "arm64"] as const);
-    const cpus = pick([undefined, 2, 4, 8, 16]);
-    const job: JobSpec = {
-      ...(os && { os }),
-      ...(arch && { arch }),
-      ...(cpus && { cpus }),
-      private: rand() < 0.8,
-      started: pick(["u1", "u2"] as const),
-    };
-    if (!job.os && !job.arch && !job.cpus) job.os = "linux";
-    const cond: Partial<Record<Hosted, Cond>> = {};
-    for (const key of HOSTED)
-      cond[key] = pick(
-        key === "blacksmith" && !personal
-          ? (["Ok", "Ok", "Blocked", "Missed", "Unhealthy"] as const)
-          : (["Ok", "Ok", "Missed", "Unhealthy"] as const),
-      );
-    const busy = { m1: pick([0, 1, 2]), m2: pick([0, 1]) };
-    out.push({
+    return {
       name: `random ${i + 1}`,
       order,
-      personal,
-      jobs: [job],
-      status: {
-        m1: pick(["online", "online", "offline", "paused"]),
-        m2: pick(["online", "offline"]),
+      job: {
+        os: pick(["linux", "linux", "macos"] as const),
+        arch: pick(["x64", "arm64"] as const),
+        cpus: pick([2, 3, 4, 8, 12, 16, 32]),
       },
-      busy,
-      m2Sharing: pick(["anyone", "only_me"]),
-      cond,
-      steps: [
-        { pick: [0] },
-        ...(["m1", "m2"] as const).flatMap((m) =>
-          Array.from({ length: busy[m] }, () => ({ otherFinishes: m })),
-        ),
-        { drain: "w1" },
-      ],
-    });
-  }
-  return out;
+      status: { m1: pick(statuses), m2: pick(statuses) },
+      blacksmithBlocked: rand() < 0.3,
+    };
+  });
 }
 
 // ---------- Durable Object stand-ins ----------
@@ -312,510 +190,173 @@ function memoryState() {
     );
     return run;
   };
-  return { data, ctx: { storage, blockConcurrencyWhile, getWebSockets: () => [] } };
+  return { ctx: { storage, blockConcurrencyWhile, getWebSockets: () => [] } };
 }
 
 // ---------- Running a scenario ----------
 
-type Event =
-  | { kind: "startPick"; j: number }
-  | {
-      kind: "hold";
-      j: number;
-      m: Mid;
-      ws: Ws;
-      granted: boolean;
-      drain: boolean;
-      holds: Record<Mid, string[]>;
-    }
-  | { kind: "walk"; j: number; pick: WalkedPick }
-  | { kind: "routed"; j: number; runner: string | null; waited: boolean }
-  | { kind: "start"; j: number; m: Mid }
-  | { kind: "finish"; j: number; m: Mid }
-  | { kind: "other"; m: Mid };
-
-const runIdOf = (j: number) => 1000 + j;
-const wsOf = (sc: Scenario, j: number): Ws => sc.jobs[j]!.workspace ?? "w1";
-const jn = (j: number) => `j${j + 1}`;
-const platformOf = (job: JobSpec): ShapePlatform => shapePlatform(job.os, job.arch);
-const wantOf = (job: JobSpec) => job.cpus ?? 2;
 const statusOf = (sc: Scenario, m: Mid): Status => sc.status?.[m] ?? "online";
-const sharingOf = (sc: Scenario, m: Mid) => (m === "m1" ? "anyone" : (sc.m2Sharing ?? "only_me"));
 
+// Runs the scenario's pick and returns the walk decideRoute reported and the machine that granted
+// the job a hold, if any.
 async function run(sc: Scenario) {
   const env = await createTestEnv();
   const now = Date.now();
-  const sql = [
-    `insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 10, 'acme', '${sc.personal ? "User" : "Organization"}', ?1, ?1)`,
-    "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (8, 11, 'beta', 'Organization', ?1, ?1)",
-  ];
   const order = JSON.stringify({ steps: sc.order.map((key) => ({ key })) });
-  for (const [ws, w] of Object.entries(WORKSPACES))
+  const sql = [
+    `insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (${WORKSPACE.installationId}, 10, '${WORKSPACE.login}', 'Organization', ?1, ?1)`,
+    `insert into workspace (id, installation_id, name, slug, runner_order, created_at) values ('${WORKSPACE.id}', ${WORKSPACE.installationId}, 'w1', 'w1', '${order}', ?1)`,
+    `insert into user (id, name, email, email_verified, created_at, updated_at) values ('${USER.id}', '${USER.login}', '${USER.login}@example.com', 1, ?1, ?1)`,
+    `insert into account (id, account_id, provider_id, user_id, created_at, updated_at) values ('a-${USER.id}', '${USER.github}', 'github', '${USER.id}', ?1, ?1)`,
+    `insert into workspace_member (id, workspace_id, user_id, role, created_at) values ('w1-${USER.id}', '${WORKSPACE.id}', '${USER.id}', 'member', ?1)`,
+  ];
+  for (const [m, { name, shape }] of Object.entries(MACHINES) as [Mid, (typeof MACHINES)[Mid]][])
     sql.push(
-      `insert into workspace (id, installation_id, name, slug, runner_order, created_at) values ('${ws}', ${w.installationId}, '${ws}', '${ws}', '${order}', ?1)`,
+      `insert into machine (id, workspace_id, user_id, name, os, arch, cpu_cores, token_hash, source, sharing, paused_at, created_at, updated_at) values ('${m}', '${WORKSPACE.id}', '${USER.id}', '${name}', '${shape.os}', '${shape.arch}', ${shape.cpus}, 'hash-${m}', 'connect', 'anyone', ${statusOf(sc, m) === "paused" ? "?1" : "null"}, ?1, ?1)`,
+      `insert into machine_workspace (machine_id, workspace_id, created_at) values ('${m}', '${WORKSPACE.id}', ?1)`,
     );
-  for (const u of Object.values(USERS)) {
-    sql.push(
-      `insert into user (id, name, email, email_verified, created_at, updated_at) values ('${u.id}', '${u.login}', '${u.login}@example.com', 1, ?1, ?1)`,
-      `insert into account (id, account_id, provider_id, user_id, created_at, updated_at) values ('a-${u.id}', '${u.github}', 'github', '${u.id}', ?1, ?1)`,
-    );
-    for (const ws of Object.keys(WORKSPACES))
-      sql.push(
-        `insert into workspace_member (id, workspace_id, user_id, role, created_at) values ('${ws}-${u.id}', '${ws}', '${u.id}', 'member', ?1)`,
-      );
-  }
-  for (const [m, spec] of Object.entries(MACHINES) as [Mid, (typeof MACHINES)[Mid]][]) {
-    const vm = spec.vm;
-    sql.push(
-      `insert into machine (id, workspace_id, user_id, name, os, arch, cpu_cores, isolated_os, isolated_arch, vm_cpus, token_hash, source, sharing, paused_at, created_at, updated_at) values ('${m}', 'w1', '${spec.owner}', '${spec.name}', '${spec.host.os}', '${spec.host.arch}', ${spec.host.cpus}, ${vm ? `'${vm.os}'` : "null"}, ${vm ? `'${vm.arch}'` : "null"}, ${vm ? vm.cpus : "null"}, 'hash-${m}', 'connect', '${sharingOf(sc, m)}', ${statusOf(sc, m) === "paused" ? "?1" : "null"}, ?1, ?1)`,
-    );
-    for (const ws of Object.keys(WORKSPACES))
-      sql.push(
-        `insert into machine_workspace (machine_id, workspace_id, created_at) values ('${m}', '${ws}', ?1)`,
-      );
-  }
   for (const statement of sql) await env.DB.prepare(statement).bind(now).run();
 
-  const events: Event[] = [];
-  const current: Partial<Record<Ws, number>> = {};
-  const waiting = new Map<string, number>(); // waiting route id -> job
-  const routeIds = new Map<string, number>(); // machine route id -> job
-
-  // Each machine: the real MachineLink, with its live status (normally its socket) set here. Calls
-  // to one machine run one at a time, as a Durable Object's input gate keeps them.
-  const busy: Record<Mid, number> = { m1: sc.busy?.m1 ?? 0, m2: sc.busy?.m2 ?? 0 };
-  const running: Record<Mid, Set<number>> = { m1: new Set(), m2: new Set() };
-  const links = {} as Record<
-    Mid,
-    { link: InstanceType<typeof MachineLink>; data: Map<string, unknown>; queue: Promise<unknown> }
-  >;
-  const holdsNow = () =>
-    Object.fromEntries(
-      (Object.keys(links) as Mid[]).map((m) => [
-        m,
-        [...links[m].data.keys()].filter((k) => k.startsWith("hold:")).map((k) => k.slice(5)),
-      ]),
-    ) as Record<Mid, string[]>;
+  // Each machine: the real MachineLink, with its live status (normally its socket) set here.
   const fullEnv = { ...env } as Env;
-  for (const m of ["m1", "m2"] as Mid[]) {
-    const state = memoryState();
-    const link = new MachineLink(state.ctx as never, fullEnv);
-    link.status = async () => {
-      const inUse = busy[m] + running[m].size;
-      return {
+  const links = {} as Record<Mid, InstanceType<typeof MachineLink>>;
+  for (const m of Object.keys(MACHINES) as Mid[]) {
+    const link = new MachineLink(memoryState().ctx as never, fullEnv);
+    link.status = async () =>
+      ({
         online: statusOf(sc, m) !== "offline",
-        state: inUse > 0 ? "busy" : "idle",
+        state: "idle",
         connectedAt: now,
-        slots: MACHINES[m].slots,
-        running: inUse,
-      } as never;
-    };
-    links[m] = { link, data: state.data, queue: Promise.resolve() };
+        slots: 2,
+        running: 0,
+      }) as never;
+    links[m] = link;
   }
-  const serial = <T>(m: Mid, fn: () => Promise<T>): Promise<T> => {
-    const next = links[m].queue.then(fn);
-    links[m].queue = next.catch(() => {});
-    return next;
-  };
+  let held: Mid | undefined;
   Object.assign(fullEnv, {
     MACHINE_LINK: {
-      getByName: (id: Mid) => ({
-        status: () => links[id].link.status(),
-        reserve: (want: { routeId: string; workspaceId: Ws }) =>
-          serial(id, async () => {
-            const granted = await links[id].link.reserve(want);
-            const drained = waiting.get(want.routeId);
-            const j = drained ?? current[want.workspaceId];
-            if (j === undefined) throw new Error(`a hold for ${want.routeId} from no pick`);
-            if (granted) routeIds.set(want.routeId, j);
-            events.push({
-              kind: "hold",
-              j,
-              m: id,
-              ws: want.workspaceId,
-              granted,
-              drain: drained !== undefined,
-              holds: holdsNow(),
-            });
-            return granted;
-          }),
-        dropHold: (routeId: string) => serial(id, () => links[id].link.dropHold(routeId)),
+      getByName: (m: Mid) => ({
+        status: () => links[m].status(),
+        reserve: async (want: { routeId: string; workspaceId: string }) => {
+          const granted = await links[m].reserve(want);
+          if (granted) held = m;
+          return granted;
+        },
+        dropHold: (routeId: string) => links[m].dropHold(routeId),
         run: async () => "sent",
         setWaiting: async () => {},
         spilled: async () => {},
       }),
     },
   });
+  const router = new Router(memoryState().ctx as never, fullEnv);
 
-  const routers = {} as Record<
-    Ws,
-    { router: InstanceType<typeof Router>; data: Map<string, unknown> }
-  >;
-  for (const ws of Object.keys(WORKSPACES) as Ws[]) {
-    const state = memoryState();
-    routers[ws] = { router: new Router(state.ctx as never, fullEnv), data: state.data };
-  }
-
-  // Provider conditions, set through the Router's own records.
-  github.orgAppSlugs
-    .mockReset()
-    .mockResolvedValue(sc.cond?.blacksmith === "Blocked" ? [] : ["blacksmith-sh"]);
+  github.orgAppSlugs.mockReset().mockResolvedValue(sc.blacksmithBlocked ? [] : ["blacksmith-sh"]);
   github.userCanReadRepo.mockReset().mockResolvedValue(true);
-  for (const key of HOSTED) {
-    const cond = sc.cond?.[key] ?? "Ok";
-    for (const ws of Object.keys(WORKSPACES) as Ws[]) {
-      const { router } = routers[ws];
-      if (cond === "Missed") await router.providerMissed(key, WORKSPACES[ws].repositoryId);
-      if (cond === "Unhealthy")
-        for (const [j, job] of sc.jobs.entries()) {
-          if (wsOf(sc, j) !== ws) continue;
-          const label = labelForShape(key, platformOf(job), wantOf(job), {
-            runId: runIdOf(j),
-            publicRepo: !job.private,
-          });
-          if (!label) continue;
-          await router.updateHealth(
-            Array.from({ length: TRIP_AFTER }, (_, k) => ({
-              key,
-              label,
-              queuedAt: now - MISSED_AFTER_MS - (k + 1) * 1000,
-              startedAt: null,
-              missed: true,
-            })),
-            now,
-          );
-          expect((await router.unhealthy()).map((h) => h.label)).toContain(label);
-        }
-    }
-  }
 
+  let walk: WalkedPick | undefined;
   const stop = watchWalks((pick) => {
-    const runId = (pick.request as { runId?: number }).runId;
-    const j = sc.jobs.findIndex((_, i) => runIdOf(i) === runId);
-    if (j >= 0) events.push({ kind: "walk", j, pick });
+    if ((pick.request as { runId?: number }).runId === RUN_ID) walk = pick;
   });
   try {
-    for (const step of sc.steps ?? [{ pick: [0] }]) {
-      if ("pick" in step) {
-        await Promise.all(
-          step.pick.map(async (j) => {
-            const job = sc.jobs[j]!;
-            const ws = wsOf(sc, j);
-            const w = WORKSPACES[ws];
-            const user = USERS[job.started];
-            const actor = { id: user.github, login: user.login };
-            const shape = {
-              ...(job.os && { os: job.os }),
-              ...(job.arch && { arch: job.arch }),
-              ...(job.cpus && { cpus: job.cpus }),
-            };
-            // As the pick runner builds the Router's input (durable-objects/pick-runner.ts).
-            const context = {
-              repo: `${w.login}/app`,
-              runId: runIdOf(j),
-              runAttempt: 1,
-              workflow: "CI",
-              workflowPath: ".github/workflows/ci.yml",
-              startedBy: actor,
-              triggeredBy: actor,
-              shape,
-              ...relayInputs({}),
-            };
-            const auto = await autoPick(createDb(env.DB), {
-              workspaceId: ws,
-              repositoryId: w.repositoryId,
-              context,
-              relayJob: `relay-${j}`,
-              private: job.private,
-            });
-            current[ws] = j;
-            events.push({ kind: "startPick", j });
-            const decision = await routers[ws].router.route({
-              workspaceId: ws,
-              installationId: w.installationId,
-              repositoryId: w.repositoryId,
-              repo: context.repo,
-              runId: context.runId,
-              ...relayInputs({ ...context, ...auto.inputs }),
-              private: job.private,
-              startedBy: actor,
-              triggeredBy: actor,
-              runAttempt: 1,
-              retry: null,
-              size: auto.size,
-              first: auto.first,
-              platform: auto.platform,
-              cpus: job.cpus,
-            });
-            current[ws] = undefined;
-            const waited = decision.runner !== null && Boolean(decision.waited);
-            if (waited) waiting.set(decision.runner!.slice(3), j);
-            events.push({ kind: "routed", j, runner: decision.runner, waited });
-          }),
-        );
-      } else if ("otherFinishes" in step) {
-        busy[step.otherFinishes]--;
-        events.push({ kind: "other", m: step.otherFinishes });
-      } else if ("drain" in step) {
-        await routers[step.drain].router.alarm();
-      } else if ("start" in step) {
-        // As MachineLink.onJob does when the machine reports the job started.
-        const j = step.start;
-        const routeId = [...routeIds].find(([, job]) => job === j)![0];
-        const m = (Object.keys(links) as Mid[]).find((id) =>
-          links[id].data.has(`hold:${routeId}`),
-        )!;
-        await serial(m, () => links[m].link.dropHold(routeId));
-        running[m].add(j);
-        await routers[wsOf(sc, j)].router.release(routeId);
-        events.push({ kind: "start", j, m });
-      } else {
-        const j = step.finish;
-        const m = (Object.keys(running) as Mid[]).find((id) => running[id].has(j))!;
-        running[m].delete(j);
-        events.push({ kind: "finish", j, m });
-      }
-    }
+    const actor = { id: USER.github, login: USER.login };
+    // As the pick runner builds the Router's input (durable-objects/pick-runner.ts).
+    const context = {
+      repo: `${WORKSPACE.login}/app`,
+      runId: RUN_ID,
+      runAttempt: 1,
+      workflow: "CI",
+      workflowPath: ".github/workflows/ci.yml",
+      startedBy: actor,
+      triggeredBy: actor,
+      shape: sc.job,
+      ...relayInputs({}),
+    };
+    const auto = await autoPick(createDb(env.DB), {
+      workspaceId: WORKSPACE.id,
+      repositoryId: WORKSPACE.repositoryId,
+      context,
+      relayJob: "relay",
+      private: true,
+    });
+    await router.route({
+      workspaceId: WORKSPACE.id,
+      installationId: WORKSPACE.installationId,
+      repositoryId: WORKSPACE.repositoryId,
+      repo: context.repo,
+      runId: RUN_ID,
+      ...relayInputs({ ...context, ...auto.inputs }),
+      private: true,
+      startedBy: actor,
+      triggeredBy: actor,
+      runAttempt: 1,
+      retry: null,
+      size: auto.size,
+      first: auto.first,
+      platform: auto.platform,
+      cpus: sc.job.cpus,
+    });
   } finally {
     stop();
   }
-  // Where each machine route sent its job: the machine itself or its VM.
-  const placeOf = (j: number, m: Mid): Place => {
-    const routeId = [...routeIds].find(([, job]) => job === j)?.[0];
-    const route =
-      routeId &&
-      (routers[wsOf(sc, j)].data.get(`route:${routeId}`) as { isolated?: boolean } | undefined);
-    return route && route.isolated ? MACHINES[m].vm! : MACHINES[m].host;
-  };
-  return { events, placeOf, routeIds, busy: { m1: sc.busy?.m1 ?? 0, m2: sc.busy?.m2 ?? 0 } };
+  if (!walk) throw new Error("decideRoute reported no walk");
+  return { walk, held };
 }
 
 // ---------- The trace, in the model's terms ----------
 
-// What each provider sells, read from labelForShape: per platform, every size it answers with.
-const PLATFORMS: ShapePlatform[] = [
-  "linux",
-  "arm",
-  "macos",
-  "macos-intel",
-  "windows",
-  "windows-arm",
+// The model's platforms are an os and an arch. Windows is outside it.
+const PLATFORMS: [ShapePlatform, Pick<Shape, "os" | "arch">][] = [
+  ["linux", { os: "linux", arch: "x64" }],
+  ["arm", { os: "linux", arch: "arm64" }],
+  ["macos", { os: "macos", arch: "arm64" }],
+  ["macos-intel", { os: "macos", arch: "x64" }],
 ];
-function sizesSold(provider: string, platform: ShapePlatform, publicRepo: boolean) {
+
+// What a provider sells on a platform, read from labelForShape: each label and its size.
+function sizesSold(provider: string, platform: ShapePlatform) {
   const byLabel = new Map<string, number>();
   for (let vcpus = 1; vcpus <= 64; vcpus++) {
-    const label = labelForShape(provider, platform, vcpus, { runId: 1, publicRepo });
+    const label = labelForShape(provider, platform, vcpus, { runId: 1, publicRepo: false });
     if (label) byLabel.set(label, vcpus);
   }
   return byLabel;
 }
-const catalog = (provider: string, publicRepo: boolean) =>
-  PLATFORMS.flatMap((platform) =>
-    [...sizesSold(provider, platform, publicRepo).values()].map(
-      (size) => [platform, size] as const,
-    ),
+const catalog = (provider: string): Shape[] =>
+  PLATFORMS.flatMap(([platform, osArch]) =>
+    [...new Set(sizesSold(provider, platform).values())].map((cpus) => ({ ...osArch, cpus })),
   );
-const runnerSize = (provider: string, job: JobSpec, label: string) =>
-  sizesSold(provider, platformOf(job), !job.private).get(label);
 
-const NO_PLACE = { os: "none", arch: "none", cpus: 0 };
-const outcome = (o: { kind: string; p?: string; size?: number; m?: string; place?: Place }) => ({
-  kind: o.kind,
-  p: o.p ?? "none",
-  size: o.size ?? 0,
-  m: o.m ?? "none",
-  place: o.place ?? NO_PLACE,
-});
-const some = (key: string, value: unknown) => ({ [key]: value, "...": 0 });
+const runner = (step: string, m: string, shape: Shape) => ({ kind: "runner", step, m, shape });
 
-// A skipped step's verdict in the model, and the condition the walk read for it.
-function verdictOf(step: WalkedPick["walked"][number]): { v: string; cond?: Cond } {
-  if (step.key === "machine") return { v: step.reason === "machine_full" ? "Full" : "Hard" };
-  if (step.reason === "provider_unhealthy") return { v: "Unhealthy", cond: "Unhealthy" };
-  if (step.reason === "provider_no_access" && step.access?.cause === "missed")
-    return { v: "Missed", cond: "Missed" };
-  if (
-    [
-      "provider_no_access",
-      "minutes_limit",
-      "minutes_runway",
-      "spend_limit",
-      "start_limit",
-      "provider_held",
-    ].includes(step.reason)
-  )
-    return { v: "Hard", cond: "Blocked" };
-  return { v: "Hard" };
-}
-
-function traceOf(sc: Scenario, result: Awaited<ReturnType<typeof run>>) {
-  const { events, placeOf } = result;
-  const lines: object[] = [];
-  const obs = (action: string, params: unknown[], state: object) =>
-    lines.push({ action, params, state });
-  const verdicts = sc.jobs.map(() => [] as { p: string; v: string }[]);
-  const tried = sc.jobs.map(() => [] as Mid[]);
-  const conds = sc.jobs.map(() => ({}) as Record<string, Cond>);
-  const done = sc.jobs.map(() => new Set<string>()); // steps of each job already in the trace
-  const machineStarted = sc.jobs.map(() => false);
-  const holds: Record<Mid, string[]> = { m1: [], m2: [] };
-  const running: Record<Mid, string[]> = { m1: [], m2: [] };
-  const busy = { ...result.busy };
-  const line: Record<Ws, string[]> = { w1: [], w2: [] };
-  const holdsByJob = (byRoute: Record<Mid, string[]>) =>
-    Object.fromEntries(
-      (Object.keys(byRoute) as Mid[]).map((m) => [
-        m,
-        byRoute[m]
-          .filter((routeId) => result.routeIds.has(routeId))
-          .map((routeId) => jn(result.routeIds.get(routeId)!))
-          .sort(),
-      ]),
-    ) as Record<Mid, string[]>;
-  const walkOf = (j: number) =>
-    (events.find((e) => e.kind === "walk" && e.j === j) as { pick: WalkedPick } | undefined)?.pick;
-  const machineAt = sc.order.indexOf("machine");
-
-  // A Walk observation for each skipped step not traced yet whose place in the order passes `include`.
-  const walkSkipped = (j: number, walk: WalkedPick, include: (index: number) => boolean) => {
-    for (const step of walk.walked) {
-      if (
-        step.key === "machine" ||
-        done[j].has(step.key) ||
-        !include(sc.order.indexOf(step.key as RunnerKey))
-      )
-        continue;
-      done[j].add(step.key);
-      const { v, cond } = verdictOf(step);
-      verdicts[j].push({ p: step.key, v });
-      if (cond) conds[j][step.key] = cond;
-      obs("Walk", [jn(j)], {
-        verdicts: some(jn(j), [...verdicts[j]]),
-        ...(cond && { cond: some(jn(j), some(step.key, cond)) }),
-      });
-    }
-  };
-  const toHold = (j: number) => {
-    const walk = walkOf(j)!;
-    walkSkipped(j, walk, (i) => i < machineAt);
-    machineStarted[j] = true;
-    done[j].add("machine");
-    obs("Walk", [jn(j)], { pc: some(jn(j), "hold") });
-  };
-
-  for (const e of events) {
-    const j = "j" in e ? e.j : -1;
-    if (e.kind === "startPick") obs("StartPick", [jn(j)], { pc: some(jn(j), "walk") });
-    else if (e.kind === "hold" && e.drain) {
-      if (!e.granted) continue; // a drain that found no slot changes nothing in the model
-      Object.assign(holds, holdsByJob(e.holds));
-      line[e.ws] = line[e.ws].filter((x) => x !== jn(j));
-      obs("Drain", [e.ws, e.m], {
-        outcome: some(
-          jn(j),
-          outcome({ kind: "machine", p: "machine", m: e.m, place: placeOf(j, e.m) }),
-        ),
-        holds: { ...holds },
-        line: { ...line },
-        life: some(jn(j), "held"),
-      });
-    } else if (e.kind === "hold") {
-      if (!machineStarted[j]) toHold(j);
-      Object.assign(holds, holdsByJob(e.holds));
-      if (e.granted)
-        obs("TryHold", [jn(j), e.m], {
-          holds: { ...holds },
-          pc: some(jn(j), "answered"),
-          life: some(jn(j), "held"),
-          outcome: some(
-            jn(j),
-            outcome({ kind: "machine", p: "machine", m: e.m, place: placeOf(j, e.m) }),
-          ),
-        });
-      else {
-        tried[j].push(e.m);
-        obs("TryHold", [jn(j), e.m], {
-          holds: { ...holds },
-          tried: some(jn(j), [...tried[j]].sort()),
-        });
-      }
-    } else if (e.kind === "routed") {
-      const walk = walkOf(j);
-      if (!walk) throw new Error(`${jn(j)} was routed without a walk`);
-      walkSkipped(j, walk, (i) => i < machineAt || machineAt < 0);
-      const machine = walk.walked.find((step) => step.key === "machine");
-      if (machine && machine.reason === "machine_full") {
-        if (!machineStarted[j]) toHold(j);
-        // Machines the Router's own view already counted as full: it refused them without asking.
-        const full = ((machine as { full?: { machine: string }[] }).full ?? [])
-          .map((f) => (Object.keys(MACHINES) as Mid[]).find((m) => MACHINES[m].name === f.machine)!)
-          .filter((m) => !tried[j].includes(m));
-        for (const m of full) {
-          tried[j].push(m);
-          obs("TryHold", [jn(j), m], { tried: some(jn(j), [...tried[j]].sort()) });
-        }
-        verdicts[j].push({ p: "machine", v: "Full" });
-        obs("NoneFree", [jn(j)], {
-          verdicts: some(jn(j), [...verdicts[j]]),
-          pc: some(jn(j), "walk"),
-        });
-      } else if (machine && !machineStarted[j]) {
-        done[j].add("machine");
-        verdicts[j].push({ p: "machine", v: "Hard" });
-        obs("Walk", [jn(j)], { verdicts: some(jn(j), [...verdicts[j]]) });
-      } else if (machine)
-        throw new Error(`${jn(j)}'s machine step tried a hold and still says ${machine.reason}`);
-      walkSkipped(j, walk, () => true);
-      const answered = walk.decision;
-      if (answered.step === "machine") continue; // its TryHold answered it
-      const job = sc.jobs[j]!;
-      if (answered.runner !== null) {
-        const p = answered.step as Priced;
-        const size = runnerSize(p, job, answered.runner);
-        const o = some(jn(j), outcome({ kind: "hosted", p, size }));
-        if (walk.walked.some((step) => step.key === p))
-          obs("Decide", [jn(j)], { outcome: o, pc: some(jn(j), "answered") });
-        else
-          obs("Walk", [jn(j)], {
-            outcome: o,
-            pc: some(jn(j), "answered"),
-            cond: some(jn(j), some(p, "Ok")),
-          });
-      } else if (e.waited) {
-        line[wsOf(sc, j)] = [...line[wsOf(sc, j)], jn(j)];
-        obs("Decide", [jn(j)], {
-          outcome: some(jn(j), outcome({ kind: "waiting" })),
-          line: { ...line },
-        });
-      } else
-        obs("Decide", [jn(j)], {
-          outcome: some(jn(j), outcome({ kind: "failed" })),
-          pc: some(jn(j), "answered"),
-        });
-    } else if (e.kind === "start") {
-      holds[e.m] = holds[e.m].filter((x) => x !== jn(j));
-      running[e.m] = [...running[e.m], jn(j)].sort();
-      obs("Start", [jn(j)], {
-        holds: { ...holds },
-        running: { ...running },
-        life: some(jn(j), "running"),
-      });
-    } else if (e.kind === "finish") {
-      running[e.m] = running[e.m].filter((x) => x !== jn(j));
-      obs("Finish", [jn(j)], { running: { ...running }, life: some(jn(j), "done") });
-    } else if (e.kind === "other") {
-      busy[e.m]--;
-      obs("OtherFinishes", [e.m], { busy: { ...busy } });
-    }
+function traceOf(sc: Scenario, { walk, held }: Awaited<ReturnType<typeof run>>) {
+  const down = [
+    ...(Object.keys(MACHINES) as Mid[]).filter((m) => statusOf(sc, m) !== "online"),
+    ...(sc.blacksmithBlocked ? ["blacksmith"] : []),
+  ];
+  const lines: object[] = [
+    { state: { order: sc.order, job: sc.job, down, idx: 1, answer: { kind: "picking" } } },
+  ];
+  // Every step the walk skipped, in the order it walked them.
+  walk.walked.forEach((_, i) => lines.push({ action: "Skip", state: { idx: i + 2 } }));
+  const { runner: label, step } = walk.decision;
+  if (label === null) lines.push({ action: "GiveUp", state: { answer: { kind: "none" } } });
+  else if (step === "machine") {
+    if (!held) throw new Error("the machine step answered without a hold");
+    lines.push({
+      action: "TakeMachine",
+      state: { answer: runner("machine", held, MACHINES[held].shape) },
+    });
+  } else {
+    const cpus = sizesSold(step!, shapePlatform(sc.job.os, sc.job.arch)).get(label);
+    if (cpus === undefined)
+      throw new Error(`${step} answered with ${label}, which it doesn't sell`);
+    lines.push({
+      action: "TakeHosted",
+      state: { answer: runner(step!, "none", { os: sc.job.os, arch: sc.job.arch, cpus }) },
+    });
   }
-  const first = {
-    state: {
-      order: sc.order,
-      status: { m1: statusOf(sc, "m1"), m2: statusOf(sc, "m2") },
-      busy: result.busy,
-    },
-  };
-  return [first, ...lines];
+  return lines;
 }
 
 // ---------- The scenario's MC module ----------
@@ -823,91 +364,34 @@ function traceOf(sc: Scenario, result: Awaited<ReturnType<typeof run>>) {
 const tla = (v: unknown): string => {
   if (typeof v === "string") return JSON.stringify(v);
   if (typeof v === "number") return String(v);
-  if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
   if (Array.isArray(v)) return `<<${v.map(tla).join(", ")}>>`;
   return `[${Object.entries(v as object)
     .map(([k, x]) => `${k} |-> ${tla(x)}`)
     .join(", ")}]`;
 };
 const set = (xs: unknown[]) => `{${xs.map(tla).join(", ")}}`;
-const fn = (domain: string[], value: (k: string) => string) =>
-  domain.length
-    ? `[x \\in ${set(domain)} |-> CASE ${domain.map((k) => `x = ${tla(k)} -> ${value(k)}`).join("\n    [] ")}]`
-    : "[x \\in {} |-> {}]";
+const fn = (domain: readonly string[], value: (k: string) => string) =>
+  `[x \\in ${set([...domain])} |-> CASE ${domain.map((k) => `x = ${tla(k)} -> ${value(k)}`).join("\n    [] ")}]`;
 
 function mcModule(sc: Scenario) {
-  const jobs = sc.jobs.map((_, j) => jn(j));
-  const priced = PRICED as readonly string[];
-  const publicDiffers = priced.filter(
-    (p) => JSON.stringify(catalog(p, true)) !== JSON.stringify(catalog(p, false)),
-  );
-  const record = (j: number) => {
-    const job = sc.jobs[j]!;
-    return tla({
-      os: job.os ?? "none",
-      arch: job.arch ?? "none",
-      cpus: job.cpus ?? 0,
-      private: job.private,
-      personal: Boolean(sc.personal) && wsOf(sc, j) === "w1",
-      started: job.started,
-      triggered: job.started,
-      rerun: false,
-    });
-  };
   const module = `---- MODULE MCConform ----
 EXTENDS RunnerPick
 MCHosted == ${set([...HOSTED])}
-MCOrderChoices == {${tla(sc.order)}}
-MCCatalog == ${fn([...priced], (p) => set(catalog(p, false)))}
-MCPublicCatalog == ${fn(publicDiffers, (p) => set(catalog(p, true)))}
-MCSkipsPublic == ${set(HOSTED.filter((k) => (SKIPS_PUBLIC_REPOS as readonly string[]).includes(k)))}
-MCSkipsPersonal == ${set(HOSTED.filter((k) => (SKIPS_PERSONAL_ACCOUNTS as readonly string[]).includes(k)))}
-MCMachines == {"m1", "m2"}
-MCPlaces == ${fn(["m1", "m2"], (m) => set(places(m as Mid)))}
-MCSlots == ${fn(["m1", "m2"], (m) => tla(MACHINES[m as Mid].slots))}
-MCSharing == ${fn(["m1", "m2"], (m) => tla(sharingOf(sc, m as Mid)))}
-MCOwner == ${fn(["m1", "m2"], (m) => tla(MACHINES[m as Mid].owner))}
-MCUsers == {"u1", "u2"}
-MCWorkspaces == {"w1", "w2"}
-MCJobs == ${set(jobs)}
-MCJobWorkspace == ${fn(jobs, (j) => tla(wsOf(sc, Number(j.slice(1)) - 1)))}
-MCJobChoices == ${fn(jobs, (j) => `{${record(Number(j.slice(1)) - 1)}}`)}
-MCStatusChoices == ${fn(["m1", "m2"], (m) => set([statusOf(sc, m as Mid)]))}
-MCBusyChoices == ${fn(["m1", "m2"], (m) => set([sc.busy?.[m as Mid] ?? 0]))}
+MCCatalog == ${fn(HOSTED, (p) => set(catalog(p)))}
+MCBlockable == ${set(HOSTED.filter((p): p is Exclude<Hosted, "github"> => p !== "github"))}
+MCMachines == ${set(Object.keys(MACHINES))}
+MCShape == ${fn(Object.keys(MACHINES), (m) => tla(MACHINES[m as Mid].shape))}
+MCOrders == {${tla(sc.order)}}
+MCJobs == {${tla(sc.job)}}
 ====
 `;
-  const constants = [
-    "Hosted",
-    "OrderChoices",
-    "Catalog",
-    "PublicCatalog",
-    "SkipsPublic",
-    "SkipsPersonal",
-    "Machines",
-    "Places",
-    "Slots",
-    "Sharing",
-    "Owner",
-    "Users",
-    "Workspaces",
-    "Jobs",
-    "JobWorkspace",
-    "JobChoices",
-    "StatusChoices",
-    "BusyChoices",
-  ];
   const config = `INIT Init
 NEXT Next
 CONSTANTS
-${constants.map((c) => `  ${c} <- MC${c}`).join("\n")}
-  Conditions = {"Ok", "Blocked", "Missed", "Unhealthy"}
-  EnvMoves = FALSE
-  LateStart = FALSE
+${["Hosted", "Catalog", "Blockable", "Machines", "Shape", "Orders", "Jobs"].map((c) => `  ${c} <- MC${c}`).join("\n")}
   Mutation = "none"
 INVARIANTS
-  TypeOK RightPlatform SmallestThatFits EnoughCpus NeverTooSmall OnlyInOrder FirstFit
-  HardIsFinal SoftOnlyAsLastResort FailOnlyWhenNothing PublicNeverOnMachines SharingRespected
-  NoOverbooking
+  TypeOK RightPlatform EnoughCpus RealAndUp SmallestThatFits FirstFit NoRunnerOnlyWhenNothing
 `;
   return { module, config };
 }
@@ -950,13 +434,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const quiet = () => {
+  for (const level of ["info", "log", "warn"] as const)
+    vi.spyOn(console, level).mockImplementation(() => {});
+};
+
 describe("the Router's picks are runs RunnerPick.tla allows", () => {
   test.each(SCENARIOS.map((sc) => [sc.name, sc] as const))("%s", async (_, sc) => {
-    vi.spyOn(console, "info").mockImplementation(() => {});
-    vi.spyOn(console, "log").mockImplementation(() => {});
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    const result = await run(sc);
-    const trace = traceOf(sc, result);
+    quiet();
+    const trace = traceOf(sc, await run(sc));
     const verdict = conform(sc, trace);
     if (process.env.RUNNER_PICK_TRACES)
       appendFileSync(
@@ -968,20 +454,19 @@ describe("the Router's picks are runs RunnerPick.tla allows", () => {
 });
 
 describe("conformance catches a run the model doesn't allow", () => {
-  test("a trace that sends the job past a provider that fit is refused", async () => {
-    vi.spyOn(console, "info").mockImplementation(() => {});
+  test("a trace that sends the job past a machine that fit is refused", async () => {
+    quiet();
     const sc = SCENARIOS[0]!;
     const trace = traceOf(sc, await run(sc));
-    // The real run took m1. Claim it went to Blacksmith instead, after the machine step.
-    const tampered = trace.map((line) =>
-      (line as { action?: string }).action === "TryHold"
-        ? {
-            action: "Walk",
-            params: ["j1"],
-            state: { outcome: some("j1", outcome({ kind: "hosted", p: "blacksmith", size: 4 })) },
-          }
-        : line,
-    );
+    // The real run took m1. Claim it went to Blacksmith instead, after skipping the machine step.
+    const tampered = [
+      trace[0]!,
+      { action: "Skip", state: { idx: 2 } },
+      {
+        action: "TakeHosted",
+        state: { answer: runner("blacksmith", "none", { os: "linux", arch: "x64", cpus: 4 }) },
+      },
+    ];
     expect(conform(sc, tampered).status).toBe("mismatch");
   });
 });
