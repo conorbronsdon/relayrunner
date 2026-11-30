@@ -1,5 +1,30 @@
 # relayrunner
 
+## 0.25.0
+
+### Minor Changes
+
+- dc04cac: `relayrunner init` recognises Checklane labels (`checklane-4vcpu` and the like) and keeps them as a job's fallback.
+- c93c925: `relayrunner init` recognises Avrea, Luxor (and older Tenki), FlameWill and Homemade labels and keeps them as a job's fallback.
+- f014958: Jobs in VMs on a Mac can't reach each other anymore. Each job slot gets its own network from Apple's container tool, which keeps networks apart. Before, jobs running at the same time shared one network, and a job that removed its VM's firewall through Docker could reach the other. If you use `relayrunner firewall on`, run it again so the firewall covers the new networks; `connect` reminds you.
+
+## 0.24.1
+
+### Patch Changes
+
+- b599b07: `relayrunner benchmark` lists providers alphabetically.
+
+## 0.24.0
+
+### Minor Changes
+
+- 95f9952: `relayrunner benchmark` now tries a provider on a workflow that doesn't go through a relay yet. Instead of asking you to run `relayrunner init` and come back, it routes the workflow on a branch named `relayrunner/benchmark-<provider>`, shows you the change, and runs the evaluation from a push to that branch, so your default branch stays as it is. Once the evaluation is over, it offers to delete the branch.
+
+### Patch Changes
+
+- d2ed2b6: While `relayrunner benchmark` follows an evaluation, `s` stops it and `o` opens it in the browser again, and Ctrl-C leaves it running. Since 0.23.4 those keys did nothing, and Ctrl-C quit.
+- 06ee6e0: `relayrunner benchmark` asks which of the provider's machine sizes to run on, as the dashboard does, with 4 vCPU picked to start with. `--vcpus` skips the question.
+
 ## 0.23.4
 
 ### Patch Changes

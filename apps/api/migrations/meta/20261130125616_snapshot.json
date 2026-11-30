@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "5c2dc93f-7570-4281-b9cd-a8b3e932b3c4",
+  "id": "919b3ea9-49b8-4d1a-b6aa-fe356f0db29c",
   "prevId": "3bf6877d-0c74-40e2-9ce8-ed722fb38990",
   "tables": {
     "account": {
@@ -1393,13 +1393,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "machine_id": {
-          "name": "machine_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "ref": {
           "name": "ref",
           "type": "text",
@@ -1509,19 +1502,6 @@
             "id"
           ],
           "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "evaluation_machine_id_machine_id_fk": {
-          "name": "evaluation_machine_id_machine_id_fk",
-          "tableFrom": "evaluation",
-          "tableTo": "machine",
-          "columnsFrom": [
-            "machine_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "evaluation_started_by_id_user_id_fk": {
@@ -3573,6 +3553,87 @@
             "type"
           ],
           "name": "notification_setting_user_id_type_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "notification_workspace_setting": {
+      "name": "notification_workspace_setting",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "type": {
+          "name": "type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "notification_workspace_setting_user_id_user_id_fk": {
+          "name": "notification_workspace_setting_user_id_user_id_fk",
+          "tableFrom": "notification_workspace_setting",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "notification_workspace_setting_workspace_id_workspace_id_fk": {
+          "name": "notification_workspace_setting_workspace_id_workspace_id_fk",
+          "tableFrom": "notification_workspace_setting",
+          "tableTo": "workspace",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "notification_workspace_setting_user_id_workspace_id_type_pk": {
+          "columns": [
+            "user_id",
+            "workspace_id",
+            "type"
+          ],
+          "name": "notification_workspace_setting_user_id_workspace_id_type_pk"
         }
       },
       "uniqueConstraints": {},

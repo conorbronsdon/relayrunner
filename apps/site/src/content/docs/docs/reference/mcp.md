@@ -1,9 +1,9 @@
 ---
 title: MCP server
-description: Let AI agents read your workspace's runners, runs and usage, and change its routing.
+description: Let AI agents read your workspace's runners, runs and usage, and change its routing. Comes with RelayRunner's skills.
 ---
 
-The MCP server lets your agent answer questions about your CI without you opening the dashboard. Where you allow it, the agent can also change your routing, such as the runner order or a job's size.
+The MCP server lets your agent answer questions about your CI without you opening the dashboard. Where you allow it, the agent can also change your routing, such as the runner order or a job's size. It comes with RelayRunner's [skills](#skills), which tell your agent which tool answers which question.
 
 ```text
 https://agents.relayrunner.app/mcp
@@ -47,23 +47,39 @@ Add the URL as a remote MCP server (streamable HTTP). The agent signs in with OA
 
 The first time the agent uses it, your browser opens. Sign in with GitHub, pick which workspaces the agent may read, and approve it. The same steps are in the dashboard under **Settings → Agents**, where you can also see and disconnect agents. Disconnecting, or leaving a workspace, cuts the agent off at once.
 
-For better answers, install the `relayrunner-ci-insights` skill with `npx skills add relayrunner/relayrunner`. It tells your agent which tool answers which question. See [Set up with an agent](/docs/get-started/agents#install-the-skills).
-
 ## Allow changes
 
 An agent can only read until you turn on **Allow changes** for it under **Settings → Agents**, in each workspace. Then it can change the runner order, job sizes, automatic retries and AI, and pause or resume runners. It still acts as you: it can't change what you can't change in the dashboard.
 
-Every change shows in **Activity** with your name and the agent's, such as "Ada set the default size for auto jobs to 4 vCPU through Claude". Agents ask before they change something, and each change answers the previous value, so you can ask the agent to undo it. In clients that support it, RelayRunner also asks you directly before a new runner order, pausing a runner or turning AI off. Turning Allow changes off takes effect at once. Agents can't delete anything or touch members, installs or billing.
+Every change shows in **Activity** with your name and the agent's, such as "Ada set the default size for auto jobs to 4 vCPU through Claude". Agents ask before they change something, and each change answers the previous value, so you can ask the agent to undo it. In clients that support it, RelayRunner also asks you directly before every change. Turning Allow changes off takes effect at once. Agents can't delete anything or touch members, installs or billing.
 
 ## Skills
 
-The server also serves the RelayRunner skills, so agents that support skills over MCP can load them without installing anything. Each one is a resource at `skill://<name>/SKILL.md`:
+The server ships RelayRunner's skills over MCP. Agents that support skills over MCP, such as Claude and Claude Code, load them from the server, so there's nothing to install. Each one is a resource at `skill://<name>/SKILL.md`:
 
 | Skill                     | What it covers                                                        |
 | ------------------------- | --------------------------------------------------------------------- |
 | `relayrunner`             | Setting up machines with the CLI and running them day to day          |
 | `relayrunner-route-jobs`  | Routing a repo's jobs, and why a job was skipped                      |
 | `relayrunner-ci-insights` | Which tool answers which question, such as why a job ran where it did |
+
+### Install them yourself
+
+If your agent doesn't load skills from MCP servers, install them with the [skills CLI](https://skills.sh). It asks which agents to install for:
+
+```sh
+npx skills add relayrunner/relayrunner
+```
+
+Or copy a skill into your agent's skills folder by hand. For Claude Code:
+
+```sh
+mkdir -p ~/.claude/skills/relayrunner-ci-insights
+curl -fsSL -o ~/.claude/skills/relayrunner-ci-insights/SKILL.md \
+  https://raw.githubusercontent.com/relayrunner/relayrunner/main/skills/relayrunner-ci-insights/SKILL.md
+```
+
+Use `.claude/skills` inside a repo instead to share it with everyone who works there. Other agents take the same `<name>/SKILL.md` folder in their own skills folder. The skills live in [`skills/`](https://github.com/relayrunner/relayrunner/tree/main/skills) on GitHub; `relayrunner-route-jobs` also needs its `references` folder.
 
 ## Things to ask
 
@@ -77,6 +93,19 @@ The server also serves the RelayRunner skills, so agents that support skills ove
 - "Which workflows aren't routed yet?"
 - "Run the e2e job on 8 vCPU." (needs Allow changes)
 - "Pause my Mac until tomorrow's demo is over." (needs Allow changes)
+
+## Prompts
+
+The server also offers ready-made questions as MCP prompts. In Claude Code they're slash commands, such as `/mcp__relayrunner__ci_status`. A run prompt takes a run's GitHub URL, or uses your latest run without one.
+
+| Prompt            | What it asks                                                |
+| ----------------- | ----------------------------------------------------------- |
+| `ci_status`       | Are my runners online, and does anything need attention?    |
+| `explain_route`   | Where did each job of a run go, and why?                    |
+| `explain_failure` | Why did a run fail: a flake, my code or the runner?         |
+| `ci_costs`        | Where did my CI minutes and money go?                       |
+| `speed_up_ci`     | What's making CI slow, and what would speed it up?          |
+| `route_workflows` | Which workflows aren't routed yet, and how do I route them? |
 
 ## Tools
 

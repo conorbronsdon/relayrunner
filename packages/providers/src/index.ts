@@ -22,6 +22,11 @@ export const PROVIDER_IDS = [
   "instabox",
   "lizard",
   "groundbox",
+  "checklane",
+  "avrea",
+  "luxor",
+  "flamewill",
+  "homemade",
   "github",
   "cloudflare",
   "other",
@@ -146,7 +151,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     labels: "runloft-*",
     example: "runloft-ubuntu-24.04",
     setup:
-      "Sign in to Runloft with GitHub and install its GitHub App. Runners bigger than 2 vCPU, and Arm, Windows and macOS, run once Runloft turns them on for your account.",
+      "Sign in to Runloft with GitHub and install its GitHub App. Windows and macOS runners run once Runloft turns them on for your account.",
     dashboardUrl: "https://runloft.dev/app/",
     docsUrl: "https://runloft.dev/docs/",
   },
@@ -176,7 +181,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     labels: "celesto, celesto-*",
     example: "celesto-standard",
     setup:
-      "Sign up for Celesto and install the celesto-ci GitHub App, then add credit: the trial runs celesto-micro only.",
+      "Sign up for Celesto and install the celesto-ci GitHub App, then add credit for sizes past celesto-standard: the trial runs up to 2 vCPU.",
     dashboardUrl: "https://celesto.ai/dashboard",
     docsUrl: "https://celesto.ai/docs/ci",
   },
@@ -212,6 +217,67 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
       "Sign up for Groundbox and install its GitHub App on an organization or a personal account.",
     dashboardUrl: "https://app.groundbox.dev",
     docsUrl: "https://groundbox.dev/docs/ci",
+    hidden: true,
+  },
+  checklane: {
+    name: "Checklane",
+    summary:
+      "Linux x64 runners for GitHub Actions on bare-metal AMD Ryzen, each job on a fresh VM, billed per second.",
+    labels: "checklane, checklane-2vcpu, -4vcpu, -8vcpu, -16vcpu",
+    example: "checklane-4vcpu",
+    setup:
+      "Sign in to Checklane and install its GitHub App on an organization or a personal account.",
+    dashboardUrl: "https://checklane.sh",
+    docsUrl: "https://checklane.sh/docs",
+    hidden: true,
+  },
+  avrea: {
+    name: "Avrea",
+    summary:
+      "Runners for GitHub Actions on Linux x64 and Arm, Windows and macOS, on dedicated hardware, billed per second.",
+    labels:
+      "avrea-ubuntu-24.04-<n>-vcpu, -arm-<n>-vcpu, avrea-windows-2025-<n>-vcpu, avrea-macos-26-8-vcpu",
+    example: "avrea-ubuntu-24.04-4-vcpu",
+    setup:
+      "Sign in to Avrea and install its GitHub App: the Organization App on an organization, or the Repository App on a personal account.",
+    dashboardUrl: "https://console.avrea.com",
+    docsUrl: "https://docs.avrea.com/runners/",
+    hidden: true,
+  },
+  luxor: {
+    name: "Luxor",
+    summary:
+      "Linux x64 runners for GitHub Actions on bare-metal AMD Ryzen, and Apple silicon macOS runners, billed per second.",
+    labels: "luxor-ubuntu-small-2c-4g, -medium-4c-8g, -large-8c-16g, luxor-macos-26-*",
+    example: "luxor-ubuntu-medium-4c-8g",
+    setup:
+      "Sign up for Luxor Agent Cloud, open Runners and connect your GitHub organization. The free credit needs a card on file.",
+    dashboardUrl: "https://luxor.ai",
+    docsUrl: "https://luxor.ai/docs/runners/quickstart",
+    hidden: true,
+  },
+  flamewill: {
+    name: "FlameWill",
+    summary:
+      "Linux Arm runners for GitHub Actions, a fresh machine with local NVMe per job, billed per minute from prepaid credit.",
+    labels: "flamewill-2vcpu-8gb, -4vcpu-16gb, -8vcpu-32gb, -16vcpu-64gb-ubuntu-2404",
+    example: "flamewill-4vcpu-16gb-ubuntu-2404",
+    setup:
+      "Sign up for FlameWill with GitHub, install its GitHub App on your organization and add prepaid credit. Its runners don't take personal accounts' repos.",
+    dashboardUrl: "https://flamewill.com",
+    docsUrl: "https://flamewill.com/docs/",
+    hidden: true,
+  },
+  homemade: {
+    name: "Homemade",
+    summary:
+      "Linux x64 runners for GitHub Actions on Homemade's VMs, a fresh one per job, billed per second.",
+    labels: "homemade-nano, -tiny, -small, -medium, -large",
+    example: "homemade-small",
+    setup:
+      "Sign up for Homemade, then install its GitHub App on your organization from Team settings › Integrations. Its runners don't take personal accounts' repos.",
+    dashboardUrl: "https://homemade.dev",
+    docsUrl: "https://docs.homemade.dev/ci-runners",
     hidden: true,
   },
   github: {
@@ -263,6 +329,11 @@ export const HOSTED_PROVIDER_IDS = [
   "instabox",
   "lizard",
   "groundbox",
+  "checklane",
+  "avrea",
+  "luxor",
+  "flamewill",
+  "homemade",
 ] as const satisfies readonly ProviderId[];
 
 export type HostedProviderId = (typeof HOSTED_PROVIDER_IDS)[number];
@@ -314,6 +385,11 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
   instabox: /instabox/,
   lizard: /lizard/,
   groundbox: /groundbox/,
+  checklane: /checklane/,
+  avrea: /avrea/,
+  luxor: /luxor|tenki/,
+  flamewill: /flamewill/,
+  homemade: /homemade/,
 };
 
 /**
@@ -329,7 +405,8 @@ export const SKIPS_PUBLIC_REPOS: readonly HostedProviderId[] = ["boat", "berrybo
  * personal account's repos instead of leaving the job queued.
  * https://docs.starsling.dev, https://monkci.com/docs/quickstart,
  * https://latchkey.dev/documentation/install-the-github-app,
- * https://docs.berrybox.io/docs/getting-started/availability, https://lizard.build/ci
+ * https://docs.berrybox.io/docs/getting-started/availability, https://lizard.build/ci,
+ * https://flamewill.com/docs/, https://docs.homemade.dev/ci-runners
  */
 export const SKIPS_PERSONAL_ACCOUNTS: readonly HostedProviderId[] = [
   "starsling",
@@ -337,6 +414,8 @@ export const SKIPS_PERSONAL_ACCOUNTS: readonly HostedProviderId[] = [
   "latchkey",
   "berrybox",
   "lizard",
+  "flamewill",
+  "homemade",
 ];
 
 /** The hosted providers whose GitHub App is among these installed app slugs. */
