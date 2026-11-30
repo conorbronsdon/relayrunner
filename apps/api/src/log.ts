@@ -9,7 +9,7 @@
  * (once they're known), and every line inside carries them.
  */
 import { env } from "cloudflare:workers";
-import { createLogger, type Level } from "@relayrunner/log";
+import { createLogger, workerLogConfig } from "@relayrunner/log";
 import type { Env } from "./env.ts";
 
 export { addLogContext, withLogContext } from "@relayrunner/log";
@@ -148,18 +148,9 @@ const API_EVENTS = [
 
 export type ApiEvent = (typeof API_EVENTS)[number];
 
-const LEVELS: readonly string[] = ["debug", "info", "warn", "error"] satisfies Level[];
-
 export const log = createLogger<ApiEvent>(() => {
   // Read on the first line, once the Worker's bindings exist; tests get an empty env.
-  const vars = (env ?? {}) as Partial<Env>;
-  return {
-    service: "api",
-    env: vars.LOG_ENV ?? "production",
-    version: vars.CF_VERSION_METADATA?.id,
-    level: LEVELS.includes(vars.LOG_LEVEL ?? "") ? (vars.LOG_LEVEL as Level) : "info",
-    format: vars.LOG_FORMAT === "pretty" ? "pretty" : "json",
-  };
+  return workerLogConfig("api", (env ?? {}) as Partial<Env>);
 });
 
 /**

@@ -22,6 +22,7 @@ import { SERVER_CARD_TYPE, SERVER_VERSION, serverCard } from "./server-card.ts";
 import { registerPrompts } from "./prompts.ts";
 import { skillCatalog } from "./skills.ts";
 import { toolContext } from "./context.ts";
+import { log } from "./log.ts";
 import { registerTools } from "./tools.ts";
 import { registerWriteTools } from "./write-tools.ts";
 
@@ -48,7 +49,12 @@ export default {
     try {
       me = await api<Me>("/me");
     } catch (error) {
-      if (error instanceof AppError && error.status === 401) return unauthorized(env, true);
+      if (error instanceof AppError && error.status === 401) {
+        log.info("agent.sign_in_required", "the API refused the access token", {
+          code: error.code,
+        });
+        return unauthorized(env, true);
+      }
       throw error;
     }
     // Ids only, so traces and Workers Issues can be filtered by who made the call.
@@ -59,7 +65,13 @@ export default {
     const { success } = await env.LIMITER.limit({
       key: `${me.user.id}:${me.agent.grantId}`,
     });
-    if (!success) return jsonRpcError(429, "Rate limited. Try again in a minute.");
+    if (!success) {
+      log.warn("agent.rate_limited", "the connection is over its rate limit", {
+        userId: me.user.id,
+        grantId: me.agent.grantId,
+      });
+      return jsonRpcError(429, "Rate limited. Try again in a minute.");
+    }
 
     const skills = await catalog;
     const createServer = () => {

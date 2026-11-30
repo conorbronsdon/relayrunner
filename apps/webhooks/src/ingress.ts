@@ -21,6 +21,7 @@ import {
   type WebhookApp,
   type WebhookMessage,
 } from "@relayrunner/github-webhooks";
+import { log } from "./log.ts";
 
 export interface Env {
   WEBHOOK_QUEUE: Queue<WebhookMessage>;
@@ -75,29 +76,37 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
   if (request.method !== "POST") return fail("METHOD_NOT_ALLOWED", { allow: "POST" });
 
   const { app } = route;
-  const event = request.headers.get("x-github-event") ?? "";
+  const githubEvent = request.headers.get("x-github-event") ?? "";
   const deliveryId = request.headers.get("x-github-delivery") ?? "";
+  // Every line about this delivery carries its ids, so a delivery id finds all of them.
+  const delivery = log.with({ app, githubEvent, deliveryId });
   // The delivery id also tags the API's `webhook.process` span, which runs in another trace.
   tracing.getActiveSpan()?.setAttributes({
     "github.app": app,
-    "github.event": event,
+    "github.event": githubEvent,
     "github.delivery_id": deliveryId,
   });
 
-  const secret = await readSecret(env[route.secret]);
+  const { secret, error: secretError } = await readSecret(env[route.secret]);
   if (!secret) {
-    log("error", "github webhook secret not configured", { app, event, deliveryId });
+    // The store's own error says whether the secret is missing or the binding can't read it.
+    delivery.error("webhook.secret_unreadable", "the webhook secret could not be read", {
+      secretName: route.secret,
+      error: secretError,
+    });
     return fail("WEBHOOK_SECRET_NOT_CONFIGURED");
   }
 
   const body = await request.text();
   if (!(await verifyGitHubSignature(secret, body, request.headers.get("x-hub-signature-256")))) {
-    log("warn", "github webhook signature rejected", { app, event, deliveryId });
+    delivery.warn("webhook.signature_rejected", "the delivery's signature did not match", {
+      hasSignature: request.headers.has("x-hub-signature-256"),
+    });
     return fail("WEBHOOK_SIGNATURE_INVALID");
   }
 
-  if (event === "ping") {
-    log("log", "github webhook received", { app, event, deliveryId });
+  if (githubEvent === "ping") {
+    delivery.info("webhook.ping", "answered ping");
     return Response.json({ ok: true });
   }
 
@@ -108,49 +117,44 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     // A signed body that isn't JSON: nothing to act on.
   }
 
-  const parsed = toWebhookMessage(event, deliveryId, payload);
+  const parsed = toWebhookMessage(githubEvent, deliveryId, payload);
   const message = parsed && route.events.has(parsed.event) ? { ...parsed, app } : null;
   const summary = {
-    app,
-    event,
-    deliveryId,
     action: (payload as any)?.action,
     installationId: (payload as any)?.installation?.id,
-    repository: (payload as any)?.repository?.full_name,
+    repo: (payload as any)?.repository?.full_name,
   };
   if (!message) {
-    log("log", "github webhook ignored", summary);
+    delivery.info("webhook.ignored", "event not acted on", summary);
     return new Response(null, { status: 202 });
   }
 
   try {
     await env.WEBHOOK_QUEUE.send(message);
   } catch (error) {
-    log("error", "github webhook enqueue failed", {
+    delivery.error("webhook.enqueue_failed", "the queue rejected the delivery", {
       ...summary,
-      error: error instanceof Error ? error.message : String(error),
+      error,
     });
     return fail("WEBHOOK_ENQUEUE_FAILED");
   }
-  log("log", "github webhook queued", summary);
+  delivery.info("webhook.enqueued", "delivery queued for the API", summary);
   return new Response(null, { status: 202 });
 }
 
 // The binding is missing when wrangler.jsonc doesn't declare it, and get() throws when the store has
-// no secret by that name. Both mean "not configured".
+// no secret by that name. Both mean "not configured"; the thrown error says which, so the caller
+// logs it with the 500.
 async function readSecret(binding: SecretsStoreSecret | undefined) {
+  if (!binding) return { secret: null, error: undefined };
   try {
-    return binding ? await binding.get() : null;
-  } catch {
-    return null;
+    return { secret: await binding.get(), error: undefined };
+  } catch (error) {
+    return { secret: null, error };
   }
 }
 
 function fail(code: ErrorCode, headers?: HeadersInit) {
   const error = new AppError(code);
   return Response.json(error.toJSON(), { status: error.status, headers });
-}
-
-function log(level: "log" | "warn" | "error", msg: string, fields: Record<string, unknown>) {
-  console[level](JSON.stringify({ msg, ...fields }));
 }

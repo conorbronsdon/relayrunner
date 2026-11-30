@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { addLogContext, createLogger, serializeError, withLogContext } from "./index.ts";
+import {
+  addLogContext,
+  createLogger,
+  serializeError,
+  withLogContext,
+  workerLogConfig,
+} from "./index.ts";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -109,6 +115,39 @@ describe("createLogger", () => {
     expect(String(spy.mock.calls[0]![0])).toMatch(
       /^\d\d:\d\d:\d\d INFO  routing\.decision {2}job routed {2}result=routed jobId=987$/,
     );
+  });
+});
+
+describe("workerLogConfig", () => {
+  it("reads the level, format, env and version a Worker's vars carry", () => {
+    expect(
+      workerLogConfig("webhooks", {
+        LOG_ENV: "development",
+        LOG_LEVEL: "debug",
+        LOG_FORMAT: "pretty",
+        CF_VERSION_METADATA: { id: "v42" },
+      }),
+    ).toEqual({
+      service: "webhooks",
+      env: "development",
+      version: "v42",
+      level: "debug",
+      format: "pretty",
+    });
+  });
+
+  it("defaults every value a Worker leaves out", () => {
+    expect(workerLogConfig("agents", undefined)).toEqual({
+      service: "agents",
+      env: "production",
+      version: undefined,
+      level: "info",
+      format: "json",
+    });
+  });
+
+  it("falls back to info for a level that is not one", () => {
+    expect(workerLogConfig("api", { LOG_LEVEL: "verbose" }).level).toBe("info");
   });
 });
 

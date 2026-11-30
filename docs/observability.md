@@ -34,7 +34,7 @@ To add a span, wrap the work in `traced(name, attributes, fn)`. Use `annotate(at
 
 ## Logs
 
-The API logs through `@relayrunner/log` (`apps/api/src/log.ts`), never `console.*` directly (oxlint's `no-console` rule enforces it outside tests and scripts). Each line is one JSON object:
+Every Worker logs through `@relayrunner/log` (`apps/api/src/log.ts`, `apps/webhooks/src/log.ts`, `apps/agents/src/log.ts`), never `console.*` directly (oxlint's `no-console` rule enforces it outside tests and scripts). Each line is one JSON object:
 
 ```json
 {
@@ -55,7 +55,7 @@ The API logs through `@relayrunner/log` (`apps/api/src/log.ts`), never `console.
 }
 ```
 
-- `event` is the stable name dashboards and alerts filter on. It never changes once it ships. `msg` is for people and can change at any time. Every event is listed in `API_EVENTS` (`apps/api/src/log.ts`), so a typo fails the typecheck.
+- `event` is the stable name dashboards and alerts filter on. It never changes once it ships. `msg` is for people and can change at any time. Every event is listed in the Worker's own list, such as `API_EVENTS` (`apps/api/src/log.ts`), `WEBHOOK_EVENTS` or `AGENT_EVENTS`, so a typo fails the typecheck.
 - `level` is `debug`, `info`, `warn` or `error`, and each goes to its own `console` method, so the Workers Observability level filter works. `LOG_LEVEL` drops lines below it (default `info`).
 - `error` means a person should look. Workers Issues alerts on error lines, so work that tries again logs a failure as `warn` and keeps `error` for when it gives up: a pick runner that rearms or gives way logs `warn`, and one that gives up logs `error`. `isTransient` (`apps/api/src/transient.ts`) names the failures a retry usually fixes: GitHub 5xx, timeouts, dropped connections, D1 overloaded.
 - Error messages stay the same for every customer, so Issues groups them into one issue. A failed GitHub call reads `POST /repos/:owner/:repo/actions/runners/generate-jitconfig failed with 500` (`pathPattern` in `apps/api/src/github/github-api.ts`), and the line carries the repo or installation as fields.
@@ -75,7 +75,10 @@ A wide event is one line per unit of work, written when its outcome is known, wi
 | `pick.finished`        | A pick runner ends (`PickRunner` alarm)                                                             | `result` (`routed`, `no_runner`, `not_needed`, `error`...), `stage` on errors, `runner`, `next` (`retry`, `rearm`, `done`, `give_up`) | `durationMs`, `queuedForMs`                                                  |
 | `webhook.processed`    | The queue consumer finishes or retries a GitHub delivery                                            | `app`, `githubEvent`, `action`, `status` (`processed`, `retrying`), `handler`, `result`                                               | `lagMs`, `durationMs`, `attempts`                                            |
 | `machine.dispatch`     | A job is handed to a machine, from its webhook or the waiting line                                  | `source`, `result` (`sent`, `offline`, `wrong_place`, `error`)                                                                        | `sendMs`, `waitMs`                                                           |
+| `webhook.enqueued`     | The ingress queues a GitHub delivery for the API (`apps/webhooks/src/ingress.ts`)                   | `app`, `githubEvent`, `action`                                                                                                        |                                                                              |
 | `sweep.relays_waiting` | Every 15-minute sweep, even with none waiting                                                       |                                                                                                                                       | `waiting`, `rescued`, `active`, `exhausted`, `installations`, `oldestWaitMs` |
+
+A delivery's id joins the ingress's `webhook.enqueued` line to the consumer's `webhook.processed` line. A delivery that GitHub shows as sent and that has the first line but not the second reached the queue and was never processed.
 
 Never sample wide events, so their counts stay exact. In Grafana, count them with LogQL, for example routing decisions by hour:
 

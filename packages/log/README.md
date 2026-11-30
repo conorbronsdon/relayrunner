@@ -13,6 +13,7 @@ await withLogContext({ requestId, workspaceId }, async () => {
 ```
 
 - `createLogger(config)` takes the config, or a function that returns it on the first line (so it can read bindings that only exist once the Worker runs). `format: "pretty"` prints one readable line for a terminal.
+- `workerLogConfig(service, env)` builds that config from a Worker's own vars: `LOG_ENV`, `LOG_LEVEL`, `LOG_FORMAT` and the `CF_VERSION_METADATA` binding. Every Worker reads the same names the same way, so a default or an accepted level changes in one place.
 - `withLogContext(fields, fn)` adds fields to every line inside `fn`, and `addLogContext(fields)` adds to the current context once more ids are known.
 - `log.with(fields)` returns a logger that adds fields to its own lines.
 

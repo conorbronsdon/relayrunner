@@ -43,6 +43,36 @@ export interface LogConfig {
 
 const RANK: Record<Level, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
+// The accepted level names, from RANK, so a new level is added in one place.
+const LEVELS: readonly string[] = Object.keys(RANK);
+
+/** The bindings every Worker's log config reads. */
+export interface WorkerLogVars {
+  LOG_ENV?: string;
+  LOG_LEVEL?: string;
+  LOG_FORMAT?: string;
+  CF_VERSION_METADATA?: { id: string };
+}
+
+/**
+ * One Worker's log config from its vars: `LOG_ENV` (default "production"), the deployed version
+ * from the `CF_VERSION_METADATA` binding, `LOG_LEVEL` (default "info") and `LOG_FORMAT` ("json", or
+ * "pretty" for a terminal). Every Worker reads the same names the same way, so a level or a default
+ * changes here once.
+ */
+export function workerLogConfig(
+  service: string,
+  vars: Partial<WorkerLogVars> | undefined,
+): LogConfig {
+  return {
+    service,
+    env: vars?.LOG_ENV ?? "production",
+    version: vars?.CF_VERSION_METADATA?.id,
+    level: LEVELS.includes(vars?.LOG_LEVEL ?? "") ? (vars?.LOG_LEVEL as Level) : "info",
+    format: vars?.LOG_FORMAT === "pretty" ? "pretty" : "json",
+  };
+}
+
 interface ContextStorage {
   run<R>(store: Fields, fn: () => R): R;
   getStore(): Fields | undefined;

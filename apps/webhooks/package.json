@@ -10,7 +10,8 @@
   },
   "dependencies": {
     "@relayrunner/errors": "workspace:*",
-    "@relayrunner/github-webhooks": "workspace:*"
+    "@relayrunner/github-webhooks": "workspace:*",
+    "@relayrunner/log": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "catalog:",

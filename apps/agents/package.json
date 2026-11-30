@@ -13,6 +13,7 @@
     "@relayrunner/activity": "workspace:*",
     "@relayrunner/api-types": "workspace:*",
     "@relayrunner/errors": "workspace:*",
+    "@relayrunner/log": "workspace:*",
     "@relayrunner/providers": "workspace:*",
     "@relayrunner/runner-order": "workspace:*",
     "zod": "catalog:"

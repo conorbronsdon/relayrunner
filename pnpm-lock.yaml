@@ -98,6 +98,9 @@ importers:
       '@relayrunner/errors':
         specifier: workspace:*
         version: link:../../packages/errors
+      '@relayrunner/log':
+        specifier: workspace:*
+        version: link:../../packages/log
       '@relayrunner/providers':
         specifier: workspace:*
         version: link:../../packages/providers
@@ -391,6 +394,9 @@ importers:
       '@relayrunner/github-webhooks':
         specifier: workspace:*
         version: link:../../packages/github-webhooks
+      '@relayrunner/log':
+        specifier: workspace:*
+        version: link:../../packages/log
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 'catalog:'
