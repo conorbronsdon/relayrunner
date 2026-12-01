@@ -1,6 +1,7 @@
 import { machineRunnerName } from "@relayrunner/machine-protocol";
 import {
   relayInputs,
+  resolveAutoInputs,
   type RunnerKey,
   type RunnerOrder,
   runnerOrderSchema,
@@ -23,6 +24,7 @@ import {
   hasLabels,
   lastPicked,
   machineLabels,
+  machineWant,
   needsOwnerAccess,
   newRouteId,
   parseLabels,
@@ -387,6 +389,15 @@ describe("a machine with a VM as a second place for jobs", () => {
     expect(runsIsolated(mac, ["self-hosted", "ARM64"], ["Ubuntu-24.04"])).toBe(true);
     expect(runsIsolated(mac, ["self-hosted"], ["macos-15"])).toBe(false);
     expect(runsIsolated(mac, ["self-hosted"], [])).toBe(false);
+  });
+
+  test("a relay with no inputs wants a Linux machine, so the Mac runs it in its VM", () => {
+    const want = machineWant({
+      machine: resolveAutoInputs(relayInputs({}), () => null).machine,
+    });
+    expect(want.labels).toEqual(["self-hosted", "Linux"]);
+    expect(fits(mac, want)).toBe(true);
+    expect(runsIsolated(mac, want, [])).toBe(true);
   });
 
   test("counts as paused or full through either place", () => {

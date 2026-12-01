@@ -53,12 +53,12 @@ describe("auto jobs", () => {
       private: true,
     };
 
-    // No size set anywhere: 2 vCPU, every provider when the relay names none.
+    // No size set anywhere: 2 vCPU and Linux, every provider when the relay names none.
     const first = await autoPick(db, { ...job, context: context() });
     expect(first.size).toBe(2);
     expect(first.inputs.blacksmith).toEqual(["blacksmith-2vcpu-ubuntu-2404"]);
     expect(first.inputs.github).toEqual(["ubuntu-latest"]);
-    expect(first.inputs.machine).toEqual(["self-hosted"]);
+    expect(first.inputs.machine).toEqual(["self-hosted", "Linux"]);
 
     const listed = await testing.call(env, `/workspaces/${workspace.id}/auto-jobs`, jar);
     const body = (await listed.json()) as {

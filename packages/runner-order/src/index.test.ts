@@ -121,7 +121,8 @@ describe("auto relays", () => {
     const inputs = relayInputs({});
     expect(isAutoRelay(inputs)).toBe(true);
     const resolved = resolveAutoInputs(inputs, label);
-    expect(resolved.machine).toEqual(["self-hosted"]);
+    // Its auto sizes are Linux x64, so only a Linux machine can take it.
+    expect(resolved.machine).toEqual(["self-hosted", "Linux"]);
     expect(resolved.blacksmith).toEqual(["blacksmith-8"]);
     // GitHub has no runner that big here, so it stays auto and the Router skips it.
     expect(resolved.github).toEqual(["auto"]);
@@ -171,9 +172,14 @@ describe("auto relays", () => {
     ]);
   });
 
-  test("no shape leaves a relay as it was", () => {
+  test("no shape leaves a relay as it was, on a Linux machine", () => {
     expect(isAutoRelay(relayInputs({ github: ["ubuntu-latest"] }), {})).toBe(false);
-    expect(resolveAutoInputs(relayInputs({}), label, {}).machine).toEqual(["self-hosted"]);
+    expect(resolveAutoInputs(relayInputs({}), label, {}).machine).toEqual(["self-hosted", "Linux"]);
+  });
+
+  test("machine: auto alone takes any machine", () => {
+    const resolved = resolveAutoInputs(relayInputs({ machine: ["auto"] }), label);
+    expect(resolved.machine).toEqual(["self-hosted"]);
   });
 
   test("noSizeText names the platform when the relay set a shape", () => {

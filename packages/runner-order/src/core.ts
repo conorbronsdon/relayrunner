@@ -206,8 +206,9 @@ function withLabels(labels: string[], more: string[]) {
 /**
  * A relay's inputs with each `auto` turned into a label. A relay with a shape (`os`, `arch` or
  * `cpus`) treats every provider it doesn't name as `auto`, and so does one with no inputs at all.
- * `machine` takes any machine (one of the shape's OS and arch, with a shape), and the rest get
- * `label(key)`, the provider's label for the job's platform and size. A provider with no such label
+ * `machine` takes a Linux machine when the relay sets no shape (every auto size is Linux x64), one
+ * of the shape's OS and arch with a shape, and any machine when it sets only `machine: auto`, and
+ * the rest get `label(key)`, the provider's label for the job's platform and size. A provider with no such label
  * keeps `auto`, which the Router skips as `no_size`. Labels the relay names itself stay as they
  * are; with a shape, a named `machine` must also have the OS and arch the shape says.
  */
@@ -226,7 +227,9 @@ export function resolveAutoInputs(
         return shaped && given.length > 0
           ? withLabels(given, shapeMachineLabels(shape, false))
           : given;
-      return ["self-hosted", ...(shaped ? shapeMachineLabels(shape, true) : [])];
+      // An auto relay without a shape is Linux x64 (relay-inputs.md, Auto sizes), so its machine
+      // must be too: a want of `self-hosted` alone would fit this Mac and run the job on macOS.
+      return ["self-hosted", ...shapeMachineLabels(shape ?? {}, all)];
     }
     return auto ? [label(key) ?? AUTO] : given;
   });
