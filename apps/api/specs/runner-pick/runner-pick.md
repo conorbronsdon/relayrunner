@@ -87,7 +87,9 @@ These are what the model checker checks. Each one names the rules it rests on.
 apps/api/specs/runner-pick/check.sh
 ```
 
-The script model-checks `MCRunnerPick.cfg` and expects it to pass, runs each mutation and expects it to fail, and then runs the conformance test. It exits non-zero when any result differs. To run the model alone, use `npx everystate MCRunnerPick.tla` from this folder.
+The script runs the two test files in this folder. `model.test.ts` model-checks `MCRunnerPick.cfg` and expects it to pass, and runs each mutation and expects it to break its property. `conformance.test.ts` checks the real code against the model. CI runs both with the rest of the tests (`pnpm test`), so a change to the model or to the pick that breaks either one fails the pull request.
+
+To run the model alone and see the checker's full output, such as a counterexample, use `npx everystate MCRunnerPick.tla` from this folder, or `npx everystate -config mutations/LargestSize.cfg MCRunnerPick.tla` for a mutation.
 
 `MCRunnerPick.tla` sets the bounds:
 
