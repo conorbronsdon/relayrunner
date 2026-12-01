@@ -43,8 +43,44 @@ tries=0
 until RES_OPTIONS="timeout:1 attempts:1" getent hosts github.com >/dev/null 2>&1 || [ "$tries" -ge 4 ]; do
   tries=$((tries + 1))
 done
+# The repo's tool cache from the Mac (src/isolated/cache.rs). A job that can't save to it gets
+# it under a layer on the VM's own disk, which goes with the VM.
+cache=""
+if [ -n "${RELAYRUNNER_CACHE:-}" ] && [ -d /relayrunner/shared ]; then
+  cache=/relayrunner/shared
+  if [ "$RELAYRUNNER_CACHE" != save ]; then
+    cache=/relayrunner/cache
+    mkdir -p /relayrunner/layer/up /relayrunner/layer/work "$cache"
+    mount -t overlay overlay -o lowerdir=/relayrunner/shared,upperdir=/relayrunner/layer/up,workdir=/relayrunner/layer/work "$cache" || cache=""
+  fi
+fi
+if [ -n "$cache" ]; then
+  # In the shared folder, files show as owned by whoever looks at them. Under the layer they show
+  # as root's, so the runner takes them over there; only their metadata is copied up.
+  [ "$cache" = /relayrunner/shared ] || chown -R runner:runner "$cache"
+  # Points a tool's cache folder in the runner's home at its folder in the cache.
+  link() {
+    mkdir -p "$cache/$1"
+    chown runner:runner "$cache/$1"
+    setpriv --reuid runner --regid runner --init-groups mkdir -p "$(dirname "$2")"
+    rm -rf "$2"
+    ln -s "$cache/$1" "$2"
+    chown -h runner:runner "$2"
+  }
+  link npm /home/runner/.npm
+  link cache /home/runner/.cache
+  link pnpm /home/runner/.local/share/pnpm
+  link yarn /home/runner/.yarn/berry/cache
+  link cargo-registry /home/runner/.cargo/registry
+  link cargo-git /home/runner/.cargo/git
+  link go-mod /home/runner/go/pkg/mod
+  link gradle /home/runner/.gradle/caches
+  link m2 /home/runner/.m2/repository
+  mkdir -p "$cache/tool"
+  chown runner:runner "$cache/tool"
+fi
 cd /home/runner
 # With arguments, runs them in place of the runner, to check the VM by hand.
 [ $# -gt 0 ] || set -- ./run.sh --jitconfig "$RUNNER_JIT_CONFIG"
 exec setpriv --reuid runner --regid runner --init-groups $drop \
-  env HOME=/home/runner USER=runner LOGNAME=runner "$@"
+  env HOME=/home/runner USER=runner LOGNAME=runner ${cache:+RUNNER_TOOL_CACHE=$cache/tool} "$@"

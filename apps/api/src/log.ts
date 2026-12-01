@@ -38,6 +38,8 @@ const API_EVENTS = [
   "provider.repo_missed",
   "provider.repo_recovered",
   // Everything else, by area.
+  "account.deleted",
+  "account.github_grant_revoke_failed",
   "admin.dead_letter_discarded",
   "admin.dead_letter_replayed",
   "admin.dead_letters_replayed",
@@ -133,6 +135,7 @@ const API_EVENTS = [
   "retry.requested",
   "github.membership_sync_failed",
   "github.token_refresh_refused",
+  "github.token_save_failed",
   "github.authorization_revoked",
   "d1_cache.unreadable",
   "report_cache.put_failed",
