@@ -34,7 +34,7 @@ export default defineConfig({
   test: {
     // Generous for slow CI runners: an API test that enrolls a machine makes dozens of requests.
     testTimeout: 15_000,
-    setupFiles: ["tests/no-network.ts"],
+    setupFiles: ["tests/no-network.ts", "tests/setup-test-state.ts"],
     projects: [
       // Most files share one module graph per worker, so each doesn't load the app again. That
       // load was about two thirds of the suite's time.
