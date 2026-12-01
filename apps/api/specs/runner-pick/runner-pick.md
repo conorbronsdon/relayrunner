@@ -84,7 +84,7 @@ These are what the model checker checks. Each one names the rules it rests on.
 ## Running the model
 
 ```sh
-apps/api/src/routing/spec/check.sh
+apps/api/specs/runner-pick/check.sh
 ```
 
 The script model-checks `MCRunnerPick.cfg` and expects it to pass, runs each mutation and expects it to fail, and then runs the conformance test. It exits non-zero when any result differs. To run the model alone, use `npx everystate MCRunnerPick.tla` from this folder.
@@ -112,7 +112,7 @@ Each of these is a `.cfg` in `mutations/` that sets the model's `Mutation` const
 `conformance.test.ts` runs the real Router against the model. Each scenario sets up the machines and providers, runs one real pick, records the walk as a trace in the model's terms, and asks everystate whether the model allows that run (`everystate conform`). It runs with the rest of the tests:
 
 ```sh
-pnpm vitest run apps/api/src/routing/spec/conformance.test.ts
+pnpm vitest run apps/api/specs/runner-pick/conformance.test.ts
 ```
 
 What is real and what stands in:

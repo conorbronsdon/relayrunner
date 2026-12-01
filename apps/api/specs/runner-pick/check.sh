@@ -23,7 +23,7 @@ expect 12 mutations/IgnoreCpus.cfg
 expect 12 mutations/IgnoreDown.cfg
 
 # The real Router against the model (trace conformance).
-if (cd ../../../../.. && pnpm vitest run apps/api/src/routing/spec/conformance.test.ts > /dev/null 2>&1); then
+if (cd ../../../.. && pnpm vitest run apps/api/specs/runner-pick/conformance.test.ts > /dev/null 2>&1); then
   echo "ok    conformance.test.ts"
 else
   echo "FAIL  conformance.test.ts: run it with pnpm vitest to see which scenario"

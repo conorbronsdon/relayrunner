@@ -14,26 +14,26 @@ import { createRequire } from "node:module";
 import { labelForShape, shapePlatform, type ShapePlatform } from "@relayrunner/providers";
 import { relayInputs, type RunnerKey } from "@relayrunner/runner-order";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import type { Env } from "../../env.ts";
-import { createTestEnv } from "../../testing.ts";
+import type { Env } from "../../src/env.ts";
+import { createTestEnv } from "../../src/testing.ts";
 
 const github = vi.hoisted(() => ({ orgAppSlugs: vi.fn(), userCanReadRepo: vi.fn() }));
-vi.mock("../../github/github-app.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../github/github-app.ts")>()),
+vi.mock("../../src/github/github-app.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/github/github-app.ts")>()),
   appInstallationToken: async () => "ghs_test",
   orgAppSlugs: github.orgAppSlugs,
 }));
-vi.mock("../../github/repos-api.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../github/repos-api.ts")>()),
+vi.mock("../../src/github/repos-api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/github/repos-api.ts")>()),
   userCanReadRepo: github.userCanReadRepo,
 }));
 
-const { Router } = await import("../../durable-objects/router.ts");
-const { MachineLink } = await import("../../durable-objects/machine-link.ts");
-const { autoPick } = await import("../auto-jobs.ts");
-const { createDb } = await import("../../db/index.ts");
-const { watchWalks } = await import("../pick-trace.ts");
-type WalkedPick = import("../pick-trace.ts").WalkedPick;
+const { Router } = await import("../../src/durable-objects/router.ts");
+const { MachineLink } = await import("../../src/durable-objects/machine-link.ts");
+const { autoPick } = await import("../../src/routing/auto-jobs.ts");
+const { createDb } = await import("../../src/db/index.ts");
+const { watchWalks } = await import("../../src/routing/pick-trace.ts");
+type WalkedPick = import("../../src/routing/pick-trace.ts").WalkedPick;
 
 const everystate = (await import(
   createRequire(import.meta.url).resolve("everystate")

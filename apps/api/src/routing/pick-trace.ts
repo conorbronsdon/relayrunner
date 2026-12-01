@@ -1,5 +1,5 @@
 // Lets a test watch the Router's walks, to check the real code against the model in
-// spec/RunnerPick.tla (spec/conformance.test.ts). Nothing watches in production, so a walk only
+// apps/api/specs/runner-pick/RunnerPick.tla (its conformance.test.ts). Nothing watches in production, so a walk only
 // pays for one check that no watcher is set.
 
 /** One walk of the runner order: every step it skipped, in order, and how it answered. */
