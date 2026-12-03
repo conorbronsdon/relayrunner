@@ -4,21 +4,21 @@
   <channel>
     <title>RelayRunner for Mac</title>
     <item>
-      <title>0.7.1</title>
-      <pubDate>Sun, 29 Nov 2026 21:21:32 +0000</pubDate>
-      <sparkle:version>0.7.1</sparkle:version>
-      <sparkle:shortVersionString>0.7.1</sparkle:shortVersionString>
+      <title>0.9.0</title>
+      <pubDate>Wed, 02 Dec 2026 02:25:44 +0000</pubDate>
+      <sparkle:version>0.9.0</sparkle:version>
+      <sparkle:shortVersionString>0.9.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <description sparkle:format="markdown"><![CDATA[
 
-### Fixes and improvements
+### New
 
-- A machine that takes only your jobs is now called a personal runner, and one shared with anyone is a shared runner. `connect`, `share`, `whoami` and `workspaces` say which it is, as does the Mac app's sharing setting.
+- Settings › Linux VMs can keep each repo's Docker images between jobs, with a size per repo.
 
-Includes the relayrunner CLI 0.25.0.
+Includes the relayrunner CLI 0.27.0.
 ]]></description>
       <sparkle:fullReleaseNotesLink>https://github.com/relayrunner/relayrunner/blob/main/apps/mac/CHANGELOG.md</sparkle:fullReleaseNotesLink>
-      <enclosure url="https://github.com/relayrunner/relayrunner/releases/download/mac-v0.7.1/RelayRunner-0.7.1.zip" sparkle:edSignature="mb5lcq117gqs9SL4PUVgvLGG81PYhMRihgkBn4YsW9bI+RoamNL0jhSF39GNjZZE9aT/s2K+pnOWDigPoNOiBg==" length="3269748" type="application/octet-stream"/>
+      <enclosure url="https://github.com/relayrunner/relayrunner/releases/download/mac-v0.9.0/RelayRunner-0.9.0.zip" sparkle:edSignature="ATur+9nM9O0o4jg7oZgfhkEYGmeM/7ERSVUj904oTj5Pb+HF/v2sGeakCerEQ2MkAN9WaM7cdnl18UF21t4+DQ==" length="3307899" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>

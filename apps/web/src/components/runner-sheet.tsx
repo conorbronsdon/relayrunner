@@ -1,9 +1,11 @@
+import { RunnerLabels } from "@/components/runner-labels";
 import { sizeText } from "@relayrunner/providers";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { BranchHeading, toggleKey } from "@/components/branch-heading";
+import { BranchHeading } from "@/components/branch-heading";
+import { toggleKey } from "@/components/group-summary";
 import { CommitBy } from "@/components/commit";
 import { CopyButton } from "@/components/add-runner";
 import { providerOf, providerStyle, RunnerMark } from "@/components/providers";
@@ -199,7 +201,7 @@ function Labels({ machine }: { machine: Machine }) {
   if (labels.length === 0) return null;
   return (
     <p className="flex items-center gap-1 pl-[38px] text-xs text-muted-foreground">
-      <span className="min-w-0 font-mono break-words">{labels.join(", ")}</span>
+      <RunnerLabels labels={labels} className="min-w-0" />
       <CopyButton text={labels.join(", ")} label="Copy labels" className="-my-1.5 shrink-0" />
     </p>
   );
@@ -388,7 +390,7 @@ function RecentJobs({ report }: { report: RunnerReport }) {
           {groupByBranch(report.recent).map((group) => (
             <tbody key={group.key}>
               {group.branch === null ? (
-                <RecentJobRow job={group.jobs[0]!} />
+                <RecentJobRow job={group.items[0]!} />
               ) : (
                 <>
                   <tr className="border-b bg-secondary/20">
@@ -405,12 +407,12 @@ function RecentJobs({ report }: { report: RunnerReport }) {
                     </th>
                   </tr>
                   {!folded.has(group.key) &&
-                    group.jobs.map((job, index) => (
+                    group.items.map((job, index) => (
                       <RecentJobRow
                         key={job.id}
                         job={job}
                         grouped
-                        newCommit={index > 0 && job.sha !== group.jobs[index - 1]!.sha}
+                        newCommit={index > 0 && job.sha !== group.items[index - 1]!.sha}
                       />
                     ))}
                 </>

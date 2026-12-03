@@ -37,9 +37,9 @@ import { chartBuckets, requireWindow } from "../reports/report-window.ts";
 import { RAW_RETENTION_DAYS } from "../time.ts";
 import { runnerGroupCheck } from "../github/runner-group-check.ts";
 import { repoChecks } from "../checks/repo-checks.ts";
-import { changeActor, changeSetting } from "../auth/changes.ts";
+import { changeActor, changeSetting, recordChange } from "../auth/changes.ts";
 import { DEFAULT_AUTO_SIZE } from "@relayrunner/providers";
-import { setWorkspaceAi } from "../ai/settings.ts";
+import { deleteAiAnswers, hasAiAnswers, setWorkspaceAi } from "../ai/settings.ts";
 import {
   autoJobSettingSchema,
   autoSizeSchema,
@@ -119,6 +119,32 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const counts: Record<string, number> = {};
     for (const row of rows) if (row.userId) counts[row.userId] = row.machines;
     return c.json({ counts });
+  })
+  // What's left to set up, for the sidebar's cue on Runners and Router: whether the workspace has a
+  // runner (same filter as GET /api/machines), and whether any job has gone through the Router yet.
+  // Each is one row read off an index.
+  .get("/current/setup", requireUser, requireWorkspace, async (c) => {
+    const { db } = c.var;
+    const workspaceId = c.var.workspace.id;
+    const [runner, routed] = await Promise.all([
+      db
+        .select({ id: schema.machine.id })
+        .from(schema.machine)
+        .where(
+          and(
+            inWorkspace(db, workspaceId),
+            isNotNull(schema.machine.os),
+            isNull(schema.machine.revokedAt),
+          ),
+        )
+        .limit(1),
+      db
+        .select({ id: schema.routeDecision.id })
+        .from(schema.routeDecision)
+        .where(eq(schema.routeDecision.workspaceId, workspaceId))
+        .limit(1),
+    ]);
+    return c.json({ runners: runner.length > 0, routed: routed.length > 0 });
   })
   // The workspace's runner order (#110), or with `?repo=owner/name` the order that repo's jobs walk:
   // its own (#709), or the workspace's when it has none (`scope` says which). The workspace's also
@@ -401,10 +427,16 @@ export const workspaceRoutes = new Hono<AppEnv>()
       .where(eq(schema.workspace.id, c.req.param("id")));
     return c.json({ enabled: body.enabled });
   })
-  // When the workspace turned off AI features (src/ai), or null while they're on (the default).
-  .get("/:id/ai", requireUser, requireMember, async (c) =>
-    c.json({ offAt: (await settings(c.var.db, c.req.param("id"))).aiOffAt }),
-  )
+  // When the workspace turned off AI features (src/ai), or null while they're on (the default), and
+  // whether AI has answers saved.
+  .get("/:id/ai", requireUser, requireMember, async (c) => {
+    const id = c.req.param("id");
+    const [{ aiOffAt }, saved] = await Promise.all([
+      settings(c.var.db, id),
+      hasAiAnswers(c.var.db, id),
+    ]);
+    return c.json({ offAt: aiOffAt, saved });
+  })
   // Turns AI on or off. Owners and admins, like the order.
   .put("/:id/ai", requireUser, requireMember, requireManager, async (c) => {
     const body = (await c.req.json().catch(() => null)) as { enabled?: unknown } | null;
@@ -412,7 +444,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const { enabled } = body;
     const id = c.req.param("id");
     const previous = !(await settings(c.var.db, id)).aiOffAt;
-    // Turning it off again would purge again and move its off time, so a repeat changes nothing.
+    // Turning it off again would move its off time, so a repeat changes nothing.
     await changeSetting(c, id, {
       previous,
       next: enabled,
@@ -420,6 +452,14 @@ export const workspaceRoutes = new Hono<AppEnv>()
       event: { type: "settings.ai", data: { enabled } },
     });
     return c.json({ enabled, previous });
+  })
+  // Deletes the answers AI saved (job types, failure causes), on or off. Owners and admins, and not
+  // agents: it can't be undone.
+  .delete("/:id/ai/answers", requireUser, requireMember, requireManager, async (c) => {
+    const id = c.req.param("id");
+    await deleteAiAnswers(c.var.db, id);
+    await recordChange(c, id, { type: "settings.ai_answers_deleted", data: {} });
+    return c.json({ saved: false });
   })
   // Automatic retries of jobs whose runner failed them (src/routing/retries.ts). Off until turned on.
   .get("/:id/retry-settings", requireUser, requireMember, async (c) =>

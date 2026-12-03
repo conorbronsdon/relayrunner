@@ -6,9 +6,11 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build && node scripts/postbuild.mjs",
+    "seo-check": "node scripts/seo-check.mjs",
     "preview": "wrangler dev",
     "typecheck": "astro sync && tsc --noEmit",
     "images": "node scripts/images.mjs",
+    "runnersbench": "node scripts/runnersbench.mjs",
     "build:site": "SITE_URL=https://relayrunner.dev pnpm build",
     "deploy": "pnpm build:site && wrangler deploy",
     "deploy:preview": "pnpm build && wrangler preview"

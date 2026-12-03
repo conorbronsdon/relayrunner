@@ -93,6 +93,8 @@ export const SKIP_REASONS = [
   // it (apps/api/src/routing/provider-takeover.ts) and skips the provider for the repo until a trial (in the step's
   // `access`).
   "provider_no_access",
+  // Someone turned the step off for now in the runner order; it keeps its place and caps.
+  "turned_off",
 ] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
@@ -121,6 +123,7 @@ export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   start_limit: "limit",
   provider_held: "limit",
   provider_no_access: "unhealthy",
+  turned_off: null,
 };
 
 // Why RelayRunner retried a job: its runner failed it, not its own steps.
@@ -361,6 +364,11 @@ export const ActivityEvent = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("settings.ai"),
     data: z.object({ ...changeData, enabled: z.boolean() }),
+  }),
+  // An owner or admin deleted the answers AI saved (Settings → General).
+  z.object({
+    type: z.literal("settings.ai_answers_deleted"),
+    data: z.object(changeData),
   }),
   // Which finished jobs' logs go to the workspace's telemetry endpoint (Settings → Telemetry).
   z.object({

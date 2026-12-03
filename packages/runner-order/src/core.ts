@@ -107,7 +107,11 @@ export function ruleText(step: RunnerStep) {
 export function stepText(step: RunnerStep) {
   const label = RUNNER_LABELS[step.key];
   const limited = ("limit" in step && step.limit) || ("spendLimit" in step && step.spendLimit);
-  return limited ? `${label} (${ruleText(step).toLowerCase()})` : label;
+  const notes = [
+    ...(limited ? [ruleText(step).toLowerCase()] : []),
+    ...(step.skipped ? ["turned off"] : []),
+  ];
+  return notes.length ? `${label} (${notes.join(", ")})` : label;
 }
 
 /** A label each provider's relay input takes, such as `depot-ubuntu-24.04`. */
@@ -231,10 +235,11 @@ export function resolveAutoInputs(
 /**
  * The order with `first`'s first step moved to the top, the rest as they were. A provider that
  * comes back later (Blacksmith's free minutes, then GitHub, then paid Blacksmith) keeps its later
- * steps where they are, so trying it first doesn't jump its paid step ahead of the fallbacks.
+ * steps where they are, so trying it first doesn't jump its paid step ahead of the fallbacks. A
+ * step turned off doesn't count.
  */
 export function preferFirst(order: RunnerOrder, first: RunnerKey | null | undefined): RunnerOrder {
-  const at = first ? order.steps.findIndex((step) => step.key === first) : -1;
+  const at = first ? order.steps.findIndex((step) => step.key === first && !step.skipped) : -1;
   if (at <= 0) return order;
   return { ...order, steps: [order.steps[at]!, ...order.steps.toSpliced(at, 1)] };
 }

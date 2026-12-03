@@ -156,6 +156,35 @@ describe("weekly digest email", () => {
     await job(workspace.installationId, at(2), { minutes: 10 });
     await job(workspace.installationId, at(2), { minutes: 10, failed: true });
     await job(workspace.installationId, at(-3), { minutes: 20, machine: true });
+    // Two jobs passed Blacksmith at its minutes limit, one at its runway, and one GitHub at its
+    // spend limit; one outside the week doesn't count.
+    const decision = (at: number, skipped: { key: string; reason: string }[]) => {
+      ids += 1;
+      return {
+        workspaceId: workspace.id,
+        repositoryId: 6_000,
+        runId: 81_000_000 + ids,
+        runAttempt: 1,
+        step: "machine",
+        skipped,
+        notInOrder: [],
+        machine: [],
+        github: [],
+        createdAt: new Date(at),
+      };
+    };
+    await createDb(env.DB)
+      .insert(schema.routeDecision)
+      .values([
+        decision(at(1), [{ key: "blacksmith", reason: "minutes_limit" }]),
+        decision(at(1), [{ key: "blacksmith", reason: "minutes_runway" }]),
+        decision(at(2), [
+          { key: "blacksmith", reason: "minutes_limit" },
+          { key: "github", reason: "spend_limit" },
+        ]),
+        decision(at(3), [{ key: "depot", reason: "busy" }]),
+        decision(at(-2), [{ key: "blacksmith", reason: "minutes_limit" }]),
+      ]);
 
     const digest = await collectWeeklyDigest(createDb(env.DB), workspace.id, "Acme", {
       from: WEEK,
@@ -175,6 +204,40 @@ describe("weekly digest email", () => {
       ["github", "GitHub", 20, [0, 0, 20, 0, 0, 0, 0]],
     ]);
     expect(digest!.providers[0]!.spend).toBe(0);
+    expect(digest!.limits).toEqual([
+      { name: "Blacksmith", kind: "minutes", jobs: 3 },
+      { name: "GitHub", kind: "spend", jobs: 1 },
+    ]);
+    // No GitHub billing read or provider connection yet, so no included minutes to show.
+    expect(digest!.allowances).toEqual([]);
+  });
+
+  test("notes a GitHub minutes limit it couldn't apply, only while there's a limit", async () => {
+    const { cookie, user } = await testing.signIn(env);
+    const { workspace } = await testing.createWorkspace(env, cookie, "Acme", "digest-unread");
+    const db = createDb(env.DB);
+    await job(workspace.installationId, WEEK + DAY_MS, { minutes: 10 });
+    await db.insert(schema.actionsBilling).values({
+      installationId: workspace.installationId,
+      checkedAt: new Date(WEEK),
+      failure: "missing_permission",
+      error: "refused",
+    });
+    const collect = () =>
+      collectWeeklyDigest(db, workspace.id, "Acme", { from: WEEK, to: WEEK + 7 * DAY_MS });
+
+    expect((await collect())!.unreadMinutes).toEqual([]);
+    await db.insert(schema.repoRunnerOrder).values({
+      workspaceId: workspace.id,
+      repositoryId: 6_000,
+      repository: "digest-unread/web",
+      runnerOrder: JSON.stringify({ steps: [{ key: "github", limit: { percent: 80 } }] }),
+      updatedBy: user.id,
+      updatedAt: new Date(WEEK),
+    });
+    expect((await collect())!.unreadMinutes).toEqual([
+      { account: "digest-unread", accountType: "Organization", reason: "missing_permission" },
+    ]);
   });
 
   test("skips a week with no jobs", async () => {

@@ -32,6 +32,7 @@ import { Link, useRouter } from "@tanstack/react-router";
 import {
   CheckIcon,
   ChevronDownIcon,
+  CircleSlashIcon,
   GripVerticalIcon,
   MoreHorizontalIcon,
   PlusIcon,
@@ -47,9 +48,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { TipHead, TipNote, TipRow } from "@/components/chart-parts";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { utcShortDate } from "@/lib/time-zone";
-import { hasQuota, type AccountUsage } from "@/lib/actions-usage";
+import { monthReset } from "@/lib/time-zone";
+import { hasQuota, unavailableText, type AccountUsage } from "@/lib/actions-usage";
 import {
   barMarks,
   capText,
@@ -60,6 +63,7 @@ import {
 } from "@/lib/spend-caps";
 import {
   counted,
+  type DirectMinutes,
   type FreeMinutes,
   type FreeMinutesByProvider,
   noFreeMinutes,
@@ -127,7 +131,7 @@ export function RunnerOrderEditor({
   const steps = items.map((item) => item.step);
   const [status, setStatus] = useState<SaveStatus>({ kind: "idle" });
   const dirty = JSON.stringify(steps) !== JSON.stringify(saved.steps);
-  const preview = previewRoute(steps, machines, accounts, freeMinutes);
+  const preview = previewRoute(steps, machines, accounts, freeMinutes, { spend, installedApps });
   const limits = limitAvailability(accounts);
 
   function change(next: StepItem[]) {
@@ -164,6 +168,7 @@ export function RunnerOrderEditor({
   }
 
   const hasMachine = steps.some((step) => step.key === "machine");
+  const onCount = steps.filter((step) => !step.skipped).length;
   function addStep(key: RunnerKey) {
     // A provider already in the order comes back capped, ready to be the next tier.
     const again = steps.some((step) => step.key === key);
@@ -195,6 +200,7 @@ export function RunnerOrderEditor({
                     }
                     index={index}
                     count={steps.length}
+                    lastOn={!step.skipped && onCount === 1}
                     verdict={preview.steps[index]}
                     editable={editable}
                     accounts={accounts}
@@ -361,6 +367,32 @@ function limitAvailability(accounts: AccountUsage[]): LimitAvailability {
   return blocked("Your GitHub plan's minutes aren't known.");
 }
 
+/**
+ * Every account the Router can't judge, so it lets their jobs through this step's minutes limit
+ * (apps/api/src/routing/minutes-rule.ts). Broader on purpose than the emails, which only go out
+ * for reasons someone has to fix: here, a retried read error or an unknown plan is worth seeing
+ * too. A first reading on its way isn't one.
+ */
+function UnappliedLimits({ accounts }: { accounts: AccountUsage[] }) {
+  const unread = accounts.filter(
+    (account) => account.status !== "ok" && account.reason !== "not_read_yet",
+  );
+  if (!unread.length) return null;
+  return (
+    <ul className="grid gap-1.5 pr-4 pb-3 pl-11">
+      {unread.map((account) => (
+        <li key={account.installationId} className="flex gap-1.5 text-xs text-[var(--rr-run)]">
+          <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span>
+            The limit isn't applied to {account.accountLogin}'s jobs right now.{" "}
+            {unavailableText(account)}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function StepCard({
   id,
   step,
@@ -368,6 +400,7 @@ function StepCard({
   unreachable,
   index,
   count,
+  lastOn,
   verdict,
   editable,
   accounts,
@@ -387,6 +420,8 @@ function StepCard({
   unreachable: string | null;
   index: number;
   count: number;
+  /** The only step turned on: turning it off too would leave nothing to take a job. */
+  lastOn: boolean;
   verdict: StepVerdict | undefined;
   editable: boolean;
   accounts: AccountUsage[];
@@ -413,6 +448,8 @@ function StepCard({
   const withQuota = accounts.filter(hasQuota);
   // The free minutes this step's provider counts, if it's one that does.
   const free = isFreeMinutesProvider(step.key) ? (freeMinutes[step.key] ?? null) : null;
+  // Why jobs go past this step, if they do.
+  const skip = verdict?.skip ?? null;
 
   return (
     <li
@@ -447,7 +484,13 @@ function StepCard({
         </div>
       )}
       <div
-        className={cn("rounded-lg border bg-card", isDragging && "shadow-lg ring-1 ring-ring/40")}
+        className={cn(
+          "rounded-lg border",
+          // A skipped step drops its fill for a dashed edge, so it stands apart from the steps that
+          // take jobs.
+          skip !== null ? "border-dashed" : "bg-card",
+          isDragging && "shadow-lg ring-1 ring-ring/40",
+        )}
       >
         <div className="flex flex-wrap items-center gap-2.5 py-2.5 pr-2.5 pl-2">
           {editable ? (
@@ -475,12 +518,13 @@ function StepCard({
                   Next job
                 </span>
               )}
-              {verdict?.state === "skipped" && (
+              {skip !== null && (
                 <span
-                  title={verdict.reason}
-                  className="rounded-full border px-2 text-[11.5px] text-muted-foreground"
+                  title={verdict?.reason || undefined}
+                  className="flex items-center gap-1 text-xs text-[var(--rr-run)]"
                 >
-                  Skipped
+                  <CircleSlashIcon aria-hidden className="size-3.5" />
+                  {skip}
                 </span>
               )}
             </div>
@@ -503,9 +547,8 @@ function StepCard({
             )}
             {unreachable && <p className="text-xs text-muted-foreground">{unreachable}</p>}
             {appMissing && (
-              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-destructive" />
-                GitHub app not installed, so jobs here won't start.
+              <p className="text-xs text-muted-foreground">
+                Install its GitHub app so the Router can send jobs here.
               </p>
             )}
           </div>
@@ -549,6 +592,18 @@ function StepCard({
                     Move down
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
+                  {step.skipped ? (
+                    <DropdownMenuItem onSelect={() => onChange(withoutSkipped(step))}>
+                      Use again
+                    </DropdownMenuItem>
+                  ) : (
+                    <DropdownMenuItem
+                      disabled={lastOn}
+                      onSelect={() => onChange({ ...step, skipped: true })}
+                    >
+                      Skip for now
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem
                     variant="destructive"
                     disabled={count === 1}
@@ -567,6 +622,7 @@ function StepCard({
             percent={limit.percent}
           />
         )}
+        {limit && step.key === "github" && <UnappliedLimits accounts={accounts} />}
         {limit && isFreeMinutesProvider(step.key) && (
           <FreeMinutesUsage provider={step.key} free={free} percent={limit.percent} />
         )}
@@ -587,6 +643,12 @@ function StepCard({
       </div>
     </li>
   );
+}
+
+/** The step turned back on, with no `skipped` key left in the saved order. */
+function withoutSkipped(step: RunnerStep): RunnerStep {
+  const { skipped: _, ...rest } = step;
+  return rest;
 }
 
 /** Whether a step is a hosted provider the org hasn't installed. False when we can't tell. */
@@ -932,6 +994,8 @@ type UsageBar = {
   /** What the minutes are, for screen readers, and how the caption counts them. */
   kind: string;
   unit: string;
+  /** The minutes from jobs that skipped the router, which the cap can't hold back. */
+  direct?: DirectMinutes;
 };
 
 const accountBar = (account: AccountUsage, many: boolean): UsageBar => ({
@@ -956,6 +1020,11 @@ function UsageBars({ bars, percent }: { bars: UsageBar[]; percent: number }) {
           (bar.quotaMinutes * percent) / 100,
           bar.quotaMinutes,
         );
+        // Under a minute from skipped jobs isn't worth a line.
+        const directShare =
+          bar.direct && bar.direct.minutes >= 0.5 && bar.usedMinutes > 0
+            ? bar.direct.minutes / bar.usedMinutes
+            : 0;
         return (
           <div key={bar.id} className="grid max-w-sm gap-1.5">
             <div
@@ -965,11 +1034,19 @@ function UsageBars({ bars, percent }: { bars: UsageBar[]; percent: number }) {
             >
               <div
                 className={cn(
-                  "absolute inset-y-0 left-0 rounded-full",
+                  "absolute inset-y-0 left-0 flex overflow-hidden rounded-full",
                   used >= percent ? "bg-[var(--rr-run)]" : "bg-[var(--rr-idle)]",
                 )}
                 style={{ width: `${marks.fill}%` }}
-              />
+              >
+                {/* Routed minutes solid, then the ones that skipped the router hatched. */}
+                {directShare > 0 && (
+                  <span
+                    className="ml-auto h-full"
+                    style={{ width: `${directShare * 100}%`, background: DIRECT_HATCH }}
+                  />
+                )}
+              </div>
               <div
                 className="absolute -inset-y-1 w-0.5 rounded-full bg-foreground"
                 style={{ left: `calc(${marks.tick}% - 1px)` }}
@@ -979,12 +1056,64 @@ function UsageBars({ bars, percent }: { bars: UsageBar[]; percent: number }) {
               {bar.who && `${bar.who} · `}
               {Math.round(bar.usedMinutes).toLocaleString("en-US")} of{" "}
               {bar.quotaMinutes.toLocaleString("en-US")} {bar.unit} · cap{" "}
-              {minutes((bar.quotaMinutes * percent) / 100)} · resets {nextCycle(bar.cycleStart)}
+              {minutes((bar.quotaMinutes * percent) / 100)} · resets {monthReset(bar.cycleStart)}
             </p>
+            {used >= percent && <CapReached resets={monthReset(bar.cycleStart)} />}
+            {directShare > 0 && <DirectLine direct={bar.direct!} />}
           </div>
         );
       })}
     </div>
+  );
+}
+
+/** A step whose cap is used up: the Router passes every job on until the month resets. */
+function CapReached({ resets }: { resets: string }) {
+  return (
+    <p className="text-xs text-foreground">
+      Cap reached. Raise or remove it to use this step before {resets}.
+    </p>
+  );
+}
+
+// Stripes over a bar's fill for the minutes the router never saw.
+const DIRECT_HATCH =
+  "repeating-linear-gradient(-45deg, transparent 0 2px, color-mix(in oklab, var(--background) 65%, transparent) 2px 4px)";
+
+/**
+ * The minutes from jobs that ask for a provider by name, so no relay sends them and no cap holds them
+ * back. Hovering names the busiest of those jobs.
+ */
+function DirectLine({ direct }: { direct: DirectMinutes }) {
+  return (
+    <p className="text-xs text-muted-foreground">
+      <HoverCard openDelay={150}>
+        <HoverCardTrigger asChild>
+          <button
+            type="button"
+            className="cursor-default underline decoration-dotted underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            {minutes(direct.minutes)} min skipped the router
+          </button>
+        </HoverCardTrigger>
+        <HoverCardContent className="w-80 text-xs">
+          <TipHead title="Jobs that skip the router" />
+          <TipNote>
+            They ask for this provider by name in runs-on. Route them to keep them under the cap.
+          </TipNote>
+          <div className="mt-2 grid gap-1">
+            {direct.jobs.map((job) => (
+              <TipRow
+                key={`${job.repository}:${job.workflow}:${job.job}`}
+                label={[job.repository, job.workflow, job.job].filter(Boolean).join(" › ")}
+                value={`${minutes(job.minutes)} min`}
+              />
+            ))}
+          </div>
+        </HoverCardContent>
+      </HoverCard>
+      . Caps only hold routed jobs.
+    </p>
   );
 }
 
@@ -1009,7 +1138,7 @@ function SpendBar({
   spent?: string;
 }) {
   if (spentUsd === null) return null;
-  const resets = nextCycle(new Date().toISOString());
+  const resets = monthReset(new Date());
   if (capUsd === null)
     return (
       <p className="pr-4 pb-3 pl-11 text-xs text-muted-foreground">
@@ -1050,6 +1179,7 @@ function SpendBar({
           {spentUsd > capUsd ? `${usd(spentUsd - capUsd)} over` : `${usd(capUsd - spentUsd)} left`}{" "}
           · resets {resets}
         </p>
+        {spentUsd >= capUsd && <CapReached resets={resets} />}
       </div>
     </div>
   );
@@ -1082,6 +1212,7 @@ function FreeMinutesUsage({
               cycleStart: free.cycleStart,
               kind: "free minutes",
               unit: "free min",
+              direct: free.direct,
             },
           ]}
           percent={percent}
@@ -1157,10 +1288,4 @@ function freeMinutesWarning(
 function planName(provider: FreeMinutesProvider, free: FreeMinutes | null) {
   const plan = free?.plan?.trim();
   return `${RUNNER_LABELS[provider]}'s ${plan ? `${plan} ` : ""}plan`;
-}
-
-function nextCycle(cycleStart: string) {
-  const start = new Date(cycleStart);
-  const next = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
-  return utcShortDate(next);
 }

@@ -11,7 +11,7 @@ import {
   renderWeeklyDigestEmail,
   type WeeklyDigestInput,
 } from "./index.ts";
-import { compact, usd } from "./weekly-digest.ts";
+import { compact, limitText, usd } from "./weekly-digest.ts";
 
 describe("templates", () => {
   it("feedback from an agent names who sent it and escapes every agent-written field", () => {
@@ -156,6 +156,20 @@ describe("templates", () => {
     expect(reminder.subject).toBe("Reminder: Your telemetry export paused (Acme)");
   });
 
+  it("integration problem says a GitHub minutes limit is off and what fixes it", () => {
+    const email = renderIntegrationProblemEmail({
+      kind: "github-minutes-unread",
+      account: "acme",
+      accountType: "Organization",
+      reason: "missing_permission",
+      workspace: "Acme",
+      dashboardUrl: "https://app.example",
+    });
+    expect(email.subject).toBe("Your GitHub minutes limit isn't being applied (Acme)");
+    expect(email.text).toContain("Install the RelayRunner Spend App on acme to share its billing.");
+    expect(email.text).toContain("https://app.example/settings/github");
+  });
+
   it("price check lists changes and unreadable pages", () => {
     const email = renderPriceCheckEmail({
       changes: [{ name: "Depot linux", price: "$0.0035/min", from: "2026-11-20" }],
@@ -207,6 +221,12 @@ describe("templates", () => {
           spend: 35,
         },
       ],
+      allowances: [
+        { name: "GitHub", used: 10_000, included: 50_000, billed: false },
+        { name: "Blacksmith", used: 3_150, included: 3_000, billed: true },
+      ],
+      unreadMinutes: [],
+      limits: [{ name: "Blacksmith", kind: "minutes", jobs: 42 }],
       changes: [
         {
           lead: "e2e fails more often.",
@@ -229,6 +249,14 @@ describe("templates", () => {
       expect(email.html).toContain("was $58");
       expect(email.html).toContain("Minutes by day");
       expect(email.text).toContain("- e2e fails more often. 31 failed jobs, up from 9.");
+      expect(email.html).toContain("Included minutes this month");
+      expect(email.text).toContain(
+        "GitHub: 10K of 50K min\nBlacksmith: 3,150 of 3,000 min, billed now",
+      );
+      expect(email.html).toContain("Billed now");
+      expect(email.text).toContain(
+        "Blacksmith hit its minutes limit, so 42 jobs went to the next runner.",
+      );
       expect(email.text).toContain(
         "Unsubscribe from this workspace's digest: https://app.example/api/unsubscribe/t",
       );
@@ -242,12 +270,28 @@ describe("templates", () => {
       const email = renderWeeklyDigestEmail({
         ...digest,
         prior: null,
+        allowances: [],
+        limits: [],
         changes: [],
         unsubscribeUrl: "http://localhost:5173/api/unsubscribe/t",
       });
       expect(email.html).not.toContain("What changed");
+      expect(email.html).not.toContain("Included minutes");
+      expect(email.html).not.toContain("Limits reached");
       expect(email.html).not.toContain("was $");
       expect(email.headers).toBeUndefined();
+    });
+
+    it("says when a GitHub minutes limit wasn't applied, and how to fix it", () => {
+      const email = renderWeeklyDigestEmail({
+        ...digest,
+        allowances: [],
+        unreadMinutes: [{ account: "octo", accountType: "User", reason: "sign_in_needed" }],
+      });
+      expect(email.html).toContain("Included minutes this month");
+      expect(email.text).toContain(
+        "octo's GitHub minutes couldn't be read, so the GitHub step's minutes limit wasn't applied. GitHub only shows a personal account's minutes to its owner, so octo needs to sign in to RelayRunner again.",
+      );
     });
 
     it("keeps numbers short", () => {
@@ -259,6 +303,12 @@ describe("templates", () => {
         "1.3M",
       ]);
       expect([0, 3.4, 35.2, 1234].map(usd)).toEqual(["$0", "$3.40", "$35", "$1.2K"]);
+      expect(limitText({ name: "GitHub", kind: "spend", jobs: 1 })).toBe(
+        "GitHub hit its spend limit, so 1 job went to the next runner.",
+      );
+      expect(limitText({ name: "Blacksmith", kind: "starts", jobs: 3 })).toBe(
+        "Blacksmith had no job starts left on its plan, so 3 jobs went to the next runner.",
+      );
     });
   });
 });
