@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "b3300cbd-9576-4aa7-93e2-609cce425f4b",
-  "prevId": "ee5fbea9-e915-40d0-a6b3-3314ff962fb7",
+  "id": "fd8b8f19-6f98-4ca7-bc87-627aef5d7381",
+  "prevId": "aec67378-6715-45ac-9758-b8ea466b7b2b",
   "tables": {
     "account": {
       "name": "account",
@@ -3137,6 +3137,20 @@
         },
         "vm_memory_gb": {
           "name": "vm_memory_gb",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "vm_cache_gb": {
+          "name": "vm_cache_gb",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "vm_docker_cache_gb": {
+          "name": "vm_docker_cache_gb",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,
