@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "fd8b8f19-6f98-4ca7-bc87-627aef5d7381",
-  "prevId": "aec67378-6715-45ac-9758-b8ea466b7b2b",
+  "id": "148ded07-0ec1-4666-b542-a2519d33bb3c",
+  "prevId": "409b94e8-bdf7-46ca-8831-86c18a2890da",
   "tables": {
     "account": {
       "name": "account",
@@ -6842,6 +6842,13 @@
         "time_zone": {
           "name": "time_zone",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "analytics_off_at": {
+          "name": "analytics_off_at",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
