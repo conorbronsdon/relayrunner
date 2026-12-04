@@ -9,14 +9,32 @@ import { findInstallation } from "./installations.ts";
 // repos in "All repositories" installs. The queue is unordered and retries, so every write is
 // stamped with the event's receivedAt and never overwrites a row stamped later.
 
-// D1 allows 100 bound parameters per statement. Each row binds 8, plus a few for the update.
-const CHUNK = 10;
+// D1 allows 100 bound parameters per statement. Each row binds 8, or 11 with its activity, plus a
+// few for the update.
+const CHUNK = 8;
+
+/** What GitHub's repo list adds to a webhook's id, name and visibility (src/github/repo-activity.ts). */
+export interface RepoActivity {
+  pushedAt: Date | null;
+  archived: boolean;
+  fork: boolean;
+}
 
 // Records repos the installation can see.
 export function upsertRepositories(
   db: Db,
   installationId: number,
   repos: InstallationRepo[],
+  observedAt: Date,
+) {
+  return writeRepositories(db, installationId, repos, observedAt, null);
+}
+
+// Records repos as GitHub's repo list showed them, with their last push, archived and fork.
+export function upsertListedRepositories(
+  db: Db,
+  installationId: number,
+  repos: (InstallationRepo & RepoActivity)[],
   observedAt: Date,
 ) {
   return writeRepositories(db, installationId, repos, observedAt, null);
@@ -38,12 +56,14 @@ export function removeRepositories(
 async function writeRepositories(
   db: Db,
   installationId: number,
-  repos: InstallationRepo[],
+  repos: (InstallationRepo & Partial<RepoActivity>)[],
   observedAt: Date,
   removedAt: Date | null,
 ) {
   if (!repos.length || !(await findInstallation(db, installationId))) return;
   const table = schema.githubRepository;
+  // A webhook's repos carry no activity, so they leave what a list stored alone.
+  const listed = repos.every((repo) => repo.archived !== undefined);
   for (let i = 0; i < repos.length; i += CHUNK) {
     const rows = repos.slice(i, i + CHUNK).map((repo) => ({
       id: repo.id,
@@ -52,6 +72,9 @@ async function writeRepositories(
       private: repo.private,
       removedAt,
       githubStateAt: observedAt,
+      ...(listed
+        ? { pushedAt: repo.pushedAt ?? null, archived: repo.archived, fork: repo.fork ?? false }
+        : {}),
     }));
     await db
       .insert(table)
@@ -65,6 +88,13 @@ async function writeRepositories(
           removedAt: sql`excluded.removed_at`,
           githubStateAt: sql`excluded.github_state_at`,
           updatedAt: sql`excluded.updated_at`,
+          ...(listed
+            ? {
+                pushedAt: sql`excluded.pushed_at`,
+                archived: sql`excluded.archived`,
+                fork: sql`excluded.fork`,
+              }
+            : {}),
         },
         // A tombstone from another installation (the repo was transferred out) never hides the
         // repo from the installation that now has it.
@@ -87,6 +117,17 @@ export async function recordRepositoryEvent(
   observedAt: Date,
 ) {
   if (action === "deleted") return removeRepositories(db, installationId, [repo], observedAt);
+  if (action === "archived" || action === "unarchived")
+    await db
+      .update(schema.githubRepository)
+      .set({ archived: action === "archived" })
+      .where(
+        and(
+          eq(schema.githubRepository.id, repo.id),
+          eq(schema.githubRepository.installationId, installationId),
+          lte(schema.githubRepository.githubStateAt, observedAt),
+        ),
+      );
   if (action === "transferred") {
     const installation = await findInstallation(db, installationId);
     const owner = repo.fullName.split("/")[0]?.toLowerCase();

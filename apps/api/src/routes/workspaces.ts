@@ -14,7 +14,7 @@ import type { AppEnv } from "../app.ts";
 import { createDb, schema, type Db } from "../db/index.ts";
 import { isWorkspaceMember } from "../github/installations.ts";
 import { inWorkspace } from "../machines/machines.ts";
-import { requireUser } from "../middleware/session.ts";
+import { inBackground, requireUser } from "../middleware/session.ts";
 import { requireCurrentMemberships, requireWorkspace } from "../middleware/workspace.ts";
 import { canManage, requireManager } from "../auth/roles.ts";
 import { assertCanEditRepo, editableRepos } from "../github/repo-access.ts";
@@ -32,6 +32,7 @@ import { present } from "./github.ts";
 import { AppError } from "@relayrunner/errors";
 import { annotate } from "../tracing.ts";
 import { routerSetup } from "../reports/router-setup.ts";
+import { claimRepoActivityRead, listRepoActivity } from "../github/repo-activity.ts";
 import { routeOutcomes } from "../reports/route-outcomes.ts";
 import { unroutableReport } from "../reports/unroutable.ts";
 import { chartBuckets, requireWindow } from "../reports/report-window.ts";
@@ -235,10 +236,23 @@ export const workspaceRoutes = new Hono<AppEnv>()
     return c.json({ installed });
   })
   // The Router page's setup panel: recent workflows, routed or not, and the hosted labels jobs
-  // ran on (src/reports/router-setup.ts).
-  .get("/:id/router-setup", requireUser, requireMember, async (c) =>
-    c.json(await routerSetup(c.var.db, c.req.param("id"))),
-  )
+  // ran on (src/reports/router-setup.ts). Reads GitHub's repo list again when it's over an hour
+  // old (src/github/repo-activity.ts): after the response, or first when it was never read.
+  .get("/:id/router-setup", requireUser, requireMember, async (c) => {
+    const id = c.req.param("id");
+    const claimed = await claimRepoActivityRead(c.var.db, id);
+    if (claimed) {
+      const read = listRepoActivity(c.env, c.var.db, claimed.installationId).catch((error) =>
+        log.warn("github.repo_activity_failed", "repo list failed", {
+          installationId: claimed.installationId,
+          error,
+        }),
+      );
+      if (claimed.firstRead) await read;
+      else await inBackground(c, read);
+    }
+    return c.json(await routerSetup(c.var.db, id));
+  })
   // Jobs whose relay hands their runner to the Router (`auto`), with the size and first provider
   // set for each, and the workspace's default size (src/routing/auto-jobs.ts).
   // `canEdit` says whether the signed-in user may change the job: owners and admins may change

@@ -96,8 +96,15 @@ test("lists each workflow's jobs, with matrix legs as one, and the repos the App
   await testing.useInstallation(env, workspace.id, installationId);
   const seen = { installationId, githubStateAt: new Date() };
   await db.insert(schema.githubRepository).values([
-    { ...seen, id: 1, fullName: "acme/app", private: true },
-    { ...seen, id: 2, fullName: "acme/docs", private: false },
+    {
+      ...seen,
+      id: 1,
+      fullName: "acme/app",
+      private: true,
+      pushedAt: new Date("2026-12-01T10:00:00Z"),
+      fork: true,
+    },
+    { ...seen, id: 2, fullName: "acme/docs", private: false, archived: true },
     { ...seen, id: 3, fullName: "acme/old", private: true, removedAt: new Date() },
   ]);
   await db.insert(schema.jobTiming).values([
@@ -118,8 +125,22 @@ test("lists each workflow's jobs, with matrix legs as one, and the repos the App
     { name: "lint", legs: 1, label: "ubuntu-latest", runs: 2, minutes: 1 },
   ]);
   expect(setup.repos).toEqual([
-    { id: 1, fullName: "acme/app", private: true },
-    { id: 2, fullName: "acme/docs", private: false },
+    {
+      id: 1,
+      fullName: "acme/app",
+      private: true,
+      pushedAt: "2026-12-01T10:00:00.000Z",
+      archived: false,
+      fork: true,
+    },
+    {
+      id: 2,
+      fullName: "acme/docs",
+      private: false,
+      pushedAt: null,
+      archived: true,
+      fork: false,
+    },
   ]);
   expect(setup.accessUrl).toBe(
     `https://github.com/organizations/jobs-org/settings/installations/${installationId}`,

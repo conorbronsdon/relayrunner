@@ -45,6 +45,10 @@ export interface SetupRepo {
   id: number;
   fullName: string;
   private: boolean;
+  /** Its last push (ISO), or null until GitHub's repo list was read (src/github/repo-activity.ts). */
+  pushedAt: string | null;
+  archived: boolean;
+  fork: boolean;
 }
 
 /** A hosted provider label the workspace's jobs ran on, and how many jobs. */
@@ -118,6 +122,9 @@ export async function routerSetup(
         id: repo.id,
         fullName: repo.fullName,
         private: repo.private,
+        pushedAt: repo.pushedAt,
+        archived: repo.archived,
+        fork: repo.fork,
       })
       .from(repo)
       .where(sql`${inWorkspace(workspaceId, repo.installationId)} and ${repo.removedAt} is null`),
@@ -162,7 +169,9 @@ export async function routerSetup(
         return key ? [{ key, label, jobs: Number(row.jobs) }] : [];
       })
       .sort((a, b) => b.jobs - a.jobs || a.label.localeCompare(b.label)),
-    repos: repos.sort((a, b) => a.fullName.localeCompare(b.fullName)),
+    repos: repos
+      .map((row) => ({ ...row, pushedAt: row.pushedAt?.toISOString() ?? null }))
+      .sort((a, b) => a.fullName.localeCompare(b.fullName)),
     accessUrl: installation ? installationSettingsUrl(installation) : null,
   };
 }

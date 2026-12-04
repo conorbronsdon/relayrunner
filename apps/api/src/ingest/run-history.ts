@@ -9,22 +9,26 @@
 // - The jobs of the runs a baseline is made of (each workflow's latest passing runs on the default
 //   branch, not dispatched), into job_timing, so the evaluation has job times to compare with.
 //
+// The repos are the MAX_REPOS most recently pushed, not archived, as GitHub's repo list showed them
+// when the import started (src/github/repo-activity.ts).
+//
 // Rows a webhook already wrote are left alone, and imported jobs don't count toward the usage
 // rollups: they finished before the App was installed. Meanwhile the workflow list adds the
 // workflows GitHub lists (withGitHubWorkflows), so nobody waits on it: the dashboard shows a note
 // while it runs (GET /api/evaluations/history), and an evaluation started meanwhile starts at once,
 // since its comparison reads the baseline only when shown.
 //
-// GitHub cost: one runs page per 100 runs (at most MAX_PAGES a repo, MAX_REPOS repos), one call for
+// GitHub cost: one call per 100 repos for the repo list, one runs page per 100 runs (at most MAX_PAGES a repo, MAX_REPOS repos), one call for
 // each repo's default branch, and one jobs call per baseline run, at most MAX_JOB_READS in all.
 import { toWebhookMessage, type WebhookMessage } from "@relayrunner/github-webhooks";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { errorMessage } from "../errors.ts";
 import { attemptJobs, recentRuns, repoWorkflows } from "../github/actions-api.ts";
 import { appInstallationToken } from "../github/github-app.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
+import { listRepoActivity } from "../github/repo-activity.ts";
 import { repoDefaultBranch } from "../github/repos-api.ts";
 import { BASELINE_DAYS, BASELINE_RUNS, type EvaluationWorkflow } from "../reports/evaluations.ts";
 import { workflowRunValues } from "../reports/runs.ts";
@@ -81,6 +85,10 @@ export const importing = (history: { state: RunHistoryState } | null) =>
 export async function importRunHistory(env: Env, installationId: number, now = Date.now()) {
   const db = createDb(env.DB);
   await setState(db, installationId, { state: "running", error: null });
+  // Without the list, the import still runs, on the repos in the order webhooks stored them.
+  await listRepoActivity(env, db, installationId, now).catch((error) =>
+    log.warn("github.repo_activity_failed", "repo list failed", { installationId, error }),
+  );
   try {
     const runs = await importRuns(env, db, installationId, now);
     await setState(db, installationId, { state: "done", runs, finishedAt: new Date() });
@@ -105,17 +113,7 @@ export async function withGitHubWorkflows(
   installationId: number,
   known: EvaluationWorkflow[],
 ): Promise<EvaluationWorkflow[]> {
-  const repos = await db
-    .select({ id: schema.githubRepository.id, fullName: schema.githubRepository.fullName })
-    .from(schema.githubRepository)
-    .where(
-      and(
-        eq(schema.githubRepository.installationId, installationId),
-        isNull(schema.githubRepository.removedAt),
-      ),
-    )
-    .orderBy(desc(schema.githubRepository.updatedAt))
-    .limit(MAX_REPOS);
+  const repos = await busiestRepos(db, installationId);
   const token = await appInstallationToken(env, installationId);
   const listed = await Promise.all(
     repos.map((repo) =>
@@ -149,17 +147,7 @@ export async function withGitHubWorkflows(
 }
 
 async function importRuns(env: Env, db: Db, installationId: number, now: number) {
-  const repos = await db
-    .select({ id: schema.githubRepository.id, fullName: schema.githubRepository.fullName })
-    .from(schema.githubRepository)
-    .where(
-      and(
-        eq(schema.githubRepository.installationId, installationId),
-        isNull(schema.githubRepository.removedAt),
-      ),
-    )
-    .orderBy(desc(schema.githubRepository.updatedAt))
-    .limit(MAX_REPOS);
+  const repos = await busiestRepos(db, installationId);
   const token = await appInstallationToken(env, installationId);
   const sinceDay = new Date(now - BASELINE_DAYS * DAY_MS).toISOString().slice(0, 10);
   const receivedAt = new Date(now).toISOString();
@@ -241,6 +229,26 @@ async function importRuns(env: Env, db: Db, installationId: number, now: number)
     await setState(db, installationId, { runs: written });
   }
   return written;
+}
+
+/**
+ * The repos worth reading runs from: the MAX_REPOS most recently pushed that aren't archived (an
+ * archived repo can't run workflows). Repos the list hasn't dated yet come last.
+ */
+function busiestRepos(db: Db, installationId: number) {
+  const repo = schema.githubRepository;
+  return db
+    .select({ id: repo.id, fullName: repo.fullName })
+    .from(repo)
+    .where(
+      and(
+        eq(repo.installationId, installationId),
+        isNull(repo.removedAt),
+        eq(repo.archived, false),
+      ),
+    )
+    .orderBy(sql`${repo.pushedAt} desc nulls last`, desc(repo.updatedAt))
+    .limit(MAX_REPOS);
 }
 
 /** The runs each workflow's baseline is made of: its latest passing, non-dispatched runs on the default branch. */

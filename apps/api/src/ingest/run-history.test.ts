@@ -74,11 +74,25 @@ function job(id: number, runId: number) {
   };
 }
 
-function github(runs: unknown[]) {
+function listedRepo(id: number, fullName: string, rest: Record<string, unknown> = {}) {
+  return {
+    id,
+    full_name: fullName,
+    private: true,
+    archived: false,
+    fork: false,
+    pushed_at: at(1),
+    ...rest,
+  };
+}
+
+function github(runs: unknown[], listed: unknown[] = [listedRepo(5, "acme/web")]) {
   const calls: string[] = [];
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     calls.push(url);
+    if (url.includes("/installation/repositories"))
+      return Response.json({ total_count: listed.length, repositories: listed });
     if (url.includes("/actions/runs?")) return Response.json({ workflow_runs: runs });
     const jobs = url.match(/\/actions\/runs\/(\d+)\/attempts\/1\/jobs/);
     if (jobs) return Response.json({ jobs: [job(Number(jobs[1]) * 10, Number(jobs[1]))] });
@@ -191,4 +205,62 @@ test("while importing, the workflow list adds the workflows GitHub lists", async
     [".github/workflows/ci.yml", 4, null],
     [".github/workflows/e2e.yml", 0, null],
   ]);
+});
+
+test("imports from the most recently pushed repos, leaving out archived ones", async () => {
+  await db.insert(schema.runHistoryImport).values({ installationId: 8, state: "queued" });
+  // 40 repos stored by the install webhook, all at the same moment.
+  for (let id = 100; id < 140; id++)
+    await env.DB.prepare(
+      "insert into github_repository (id, installation_id, full_name, private, github_state_at, created_at, updated_at) values (?1, 8, ?2, 1, ?3, ?3, ?3)",
+    )
+      .bind(id, `acme/r${id}`, NOW)
+      .run();
+  const listed = [
+    listedRepo(5, "acme/web", { pushed_at: at(24 * 60) }),
+    // The busiest, but archived.
+    listedRepo(100, "acme/r100", { pushed_at: at(1), archived: true }),
+    ...Array.from({ length: 39 }, (_, i) =>
+      listedRepo(101 + i, `acme/r${101 + i}`, { pushed_at: at(2 + i), fork: i === 0 }),
+    ),
+  ];
+  const calls = github([], listed);
+  await importRunHistory(env, 8, NOW);
+
+  const read = calls
+    .filter((url) => url.includes("/actions/runs?"))
+    .map((url) => url.split("/")[5])
+    .filter((name, i, all) => all.indexOf(name) === i);
+  expect(read).toHaveLength(30);
+  expect(read[0]).toBe("r101");
+  expect(read).not.toContain("r100");
+  expect(read).not.toContain("web");
+
+  const stored = await env.DB.prepare(
+    "select pushed_at, archived, fork from github_repository where id in (100, 101) order by id",
+  ).all();
+  expect(stored.results).toEqual([
+    { pushed_at: NOW - 3_600_000, archived: 1, fork: 0 },
+    { pushed_at: NOW - 2 * 3_600_000, archived: 0, fork: 1 },
+  ]);
+  const installation = await env.DB.prepare(
+    "select repos_listed_at from github_installation where id = 8",
+  ).first();
+  expect(installation?.repos_listed_at).toBe(NOW);
+});
+
+test("a failed repo list still imports, in the stored order", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  await db.insert(schema.runHistoryImport).values({ installationId: 8, state: "queued" });
+  const calls = github([run(1)], []);
+  const fetch = vi.mocked(globalThis.fetch);
+  const inner = fetch.getMockImplementation()!;
+  fetch.mockImplementation(async (input) =>
+    String(input).includes("/installation/repositories")
+      ? new Response("boom", { status: 500 })
+      : inner(input),
+  );
+  await importRunHistory(env, 8, NOW);
+  expect(await runHistoryState(db, 8)).toEqual({ state: "done", runs: 1 });
+  expect(calls.some((url) => url.includes("/repos/acme/web/actions/runs?"))).toBe(true);
 });
