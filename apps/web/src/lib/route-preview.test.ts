@@ -179,13 +179,13 @@ describe("previewRoute", () => {
   });
 
   test("a provider whose GitHub App isn't installed is skipped", () => {
-    const steps = [{ key: "checklane" as const }, { key: "github" as const }];
+    const steps = [{ key: "blacksmith" as const }, { key: "github" as const }];
     expect(previewRoute(steps, [], [], {}, { installedApps: [] }).steps[0]).toEqual({
       state: "skipped",
-      reason: "Checklane's GitHub App isn't installed on this account",
+      reason: "Blacksmith's GitHub App isn't installed on this account",
       skip: "Skipped · app not installed",
     });
-    expect(previewRoute(steps, [], [], {}, { installedApps: ["checklane"] }).steps[0]?.state).toBe(
+    expect(previewRoute(steps, [], [], {}, { installedApps: ["blacksmith"] }).steps[0]?.state).toBe(
       "next",
     );
     // When we can't tell, it takes the job.
@@ -201,7 +201,7 @@ describe("previewRoute", () => {
     const steps = [
       { key: "github" as const },
       { key: "depot" as const, spendLimit: { usd: 20 } },
-      { key: "checklane" as const },
+      { key: "blacksmith" as const },
     ];
     const below = (context: Parameters<typeof previewRoute>[4]) =>
       previewRoute(steps, [], [], {}, { now, ...context }).steps[1];

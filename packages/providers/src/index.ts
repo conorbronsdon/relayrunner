@@ -424,31 +424,17 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
 
 /**
  * The providers whose GitHub App the Router checks for before sending an org's job, skipping the
- * provider when the org hasn't installed it. Each is here because its app's public page
- * (github.com/apps/<slug>, noted beside it) or a real install shows APP_SLUG_PATTERNS matches the
- * slug: a pattern that missed a provider's real slug would skip it for every job, so the rest are
- * left to the takeover. Left out: WarpBuild and Homemade (no public app page found under their
- * names) and RunsOn, whose app each org creates under its own name.
+ * provider when the org hasn't installed it. A provider joins only once a real install proves
+ * APP_SLUG_PATTERNS matches its app's slug: a pattern that missed it would skip the provider for
+ * every job. For the others the Router logs the org's slugs (provider.app_not_detected) instead.
+ * Public app pages (github.com/apps/<slug>) point at these, unproven by an install: depot-managed-runners,
+ * ubicloud-managed-runners, namespace-cloud, boat-ci, starslingdev, monk-ci-runners, runloft,
+ * latchkey-dev and latchkey-app, berrybox-ci, celesto-ci, instabox-runner, lizardbuild, checklane,
+ * avrea, luxor-runner, flamewill.
  */
 export const APP_CHECKED: readonly HostedProviderId[] = [
   "blacksmith", // blacksmith-sh
-  "depot", // depot-managed-runners
-  "namespace", // namespace-cloud
-  "ubicloud", // ubicloud-managed-runners
-  "boat", // boat-ci
-  "starsling", // starslingdev
-  "monkci", // monk-ci-runners
-  "runloft", // runloft
-  "latchkey", // latchkey-dev
-  "berrybox", // berrybox-ci
-  "celesto", // celesto-ci
-  "instabox", // instabox-runner
-  "lizard", // lizardbuild
-  "groundbox", // real install
-  "checklane", // checklane
-  "avrea", // avrea
-  "luxor", // luxor-runner
-  "flamewill", // flamewill
+  "groundbox", // groundbox-dev
 ];
 
 /**

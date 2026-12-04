@@ -75,27 +75,10 @@ describe("provider GitHub Apps", () => {
   });
 
   test("every app-checked provider matches its app's real slug", () => {
-    // From each app's public page, github.com/apps/<slug> (Groundbox's from a real install).
-    const slugs: Record<(typeof APP_CHECKED)[number], string> = {
+    const slugs: Record<string, string> = {
       blacksmith: "blacksmith-sh",
-      depot: "depot-managed-runners",
-      namespace: "namespace-cloud",
-      ubicloud: "ubicloud-managed-runners",
-      boat: "boat-ci",
-      starsling: "starslingdev",
-      monkci: "monk-ci-runners",
-      runloft: "runloft",
-      latchkey: "latchkey-dev",
-      berrybox: "berrybox-ci",
-      celesto: "celesto-ci",
-      instabox: "instabox-runner",
-      lizard: "lizardbuild",
       groundbox: "groundbox-dev",
-      checklane: "checklane",
-      avrea: "avrea",
-      luxor: "luxor-runner",
-      flamewill: "flamewill",
-    } as Record<(typeof APP_CHECKED)[number], string>;
+    };
     for (const id of APP_CHECKED) expect(providersOfAppSlugs([slugs[id]!])).toEqual([id]);
   });
 
