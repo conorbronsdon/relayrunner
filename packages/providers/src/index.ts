@@ -423,6 +423,24 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
 };
 
 /**
+ * The providers whose GitHub App the Router checks for before sending an org's job, skipping the
+ * provider when the org hasn't installed it. Each is here because its app's slug is confirmed to
+ * match APP_SLUG_PATTERNS (a real install, or its public page at github.com/apps/<slug>): a
+ * pattern that missed a provider's real slug would skip it for every job, so the rest are left to
+ * the takeover. Not RunsOn, whose app each org creates under its own name.
+ */
+export const APP_CHECKED: readonly HostedProviderId[] = [
+  "blacksmith", // blacksmith-sh
+  "groundbox", // real install
+  "checklane", // checklane
+  "namespace", // namespace-cloud
+  "latchkey", // latchkey-dev
+  "runloft", // runloft
+  "avrea", // avrea
+  "flamewill", // flamewill
+];
+
+/**
  * Hosted providers that refuse public repos' jobs, so the Router skips them for public repos
  * instead of leaving the job queued. Boat until the account allows them
  * (https://docs.boat.dev/ci); BerryBox runs private repos only
