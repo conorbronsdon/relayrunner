@@ -424,19 +424,30 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
 
 /**
  * The providers whose GitHub App the Router checks for before sending an org's job, skipping the
- * provider when the org hasn't installed it. Each is here because its app's slug is confirmed to
- * match APP_SLUG_PATTERNS (a real install, or its public page at github.com/apps/<slug>): a
- * pattern that missed a provider's real slug would skip it for every job, so the rest are left to
- * the takeover. Not RunsOn, whose app each org creates under its own name.
+ * provider when the org hasn't installed it. Each is here because its app's public page
+ * (github.com/apps/<slug>, noted beside it) or a real install shows APP_SLUG_PATTERNS matches the
+ * slug: a pattern that missed a provider's real slug would skip it for every job, so the rest are
+ * left to the takeover. Left out: WarpBuild and Homemade (no public app page found under their
+ * names) and RunsOn, whose app each org creates under its own name.
  */
 export const APP_CHECKED: readonly HostedProviderId[] = [
   "blacksmith", // blacksmith-sh
+  "depot", // depot-managed-runners
+  "namespace", // namespace-cloud
+  "ubicloud", // ubicloud-managed-runners
+  "boat", // boat-ci
+  "starsling", // starslingdev
+  "monkci", // monk-ci-runners
+  "runloft", // runloft
+  "latchkey", // latchkey-dev
+  "berrybox", // berrybox-ci
+  "celesto", // celesto-ci
+  "instabox", // instabox-runner
+  "lizard", // lizardbuild
   "groundbox", // real install
   "checklane", // checklane
-  "namespace", // namespace-cloud
-  "latchkey", // latchkey-dev
-  "runloft", // runloft
   "avrea", // avrea
+  "luxor", // luxor-runner
   "flamewill", // flamewill
 ];
 

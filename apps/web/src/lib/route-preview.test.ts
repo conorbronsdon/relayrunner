@@ -193,7 +193,7 @@ describe("previewRoute", () => {
   });
 
   test("a provider the Router doesn't check for an app still takes the job", () => {
-    const steps = [{ key: "depot" as const }, { key: "github" as const }];
+    const steps = [{ key: "warpbuild" as const }, { key: "github" as const }];
     expect(previewRoute(steps, [], [], {}, { installedApps: [] }).steps[0]?.state).toBe("next");
   });
 
