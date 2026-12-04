@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "e2602f44-31db-4819-9fcb-3ed26c1ee89f",
-  "prevId": "662f010d-26f6-42ba-b8e2-c8818c6d7bf0",
+  "id": "9319940c-55dd-4390-b9b9-ae1d97718924",
+  "prevId": "f1d7f843-06f5-49c4-8998-fd43c5fc39dd",
   "tables": {
     "account": {
       "name": "account",
@@ -1782,6 +1782,13 @@
         "suspended_at": {
           "name": "suspended_at",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "permissions": {
+          "name": "permissions",
+          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

@@ -548,6 +548,7 @@ async function recordInstallation(
       account: installation.account,
       repository_selection: installation.repositorySelection,
       suspended_at: installation.suspendedAt,
+      permissions: installation.permissions,
     },
     observedAt,
   );
