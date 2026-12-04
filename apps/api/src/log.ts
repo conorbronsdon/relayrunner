@@ -53,6 +53,8 @@ const API_EVENTS = [
   "admin.user_role_changed",
   "admin.workspace_deleted",
   "ai.call",
+  "checks.failing_tests_comment",
+  "checks.failing_tests_failed",
   "checks.pr_files_stopped",
   "checks.pull_request_checked",
   "email.no_binding",
@@ -159,6 +161,9 @@ const API_EVENTS = [
   "provider.blacksmith_cli_run",
   "lint.step",
   "container.step",
+  "stripe.event_received",
+  "stripe.event_failed",
+  "stripe.signature_invalid",
 ] as const;
 
 export type ApiEvent = (typeof API_EVENTS)[number];

@@ -9,6 +9,7 @@ export interface RepoChecks {
   prTitle: { types: string[] } | null;
   prDescription: { minLength: number } | null;
   lint: { tools: string[]; paths: string[] } | null;
+  failingTestsComment: boolean;
 }
 
 export interface RepoChecksView {
@@ -40,7 +41,7 @@ export function lookupRepoChecks(workspaceId: string, repo: string) {
   );
 }
 
-/** Each check a repo turns on, in words, such as "PR description (50+ characters)". */
+/** Each check (and comment) a repo has on, in words, such as "PR description (50+ characters)". */
 export function checkLabels(repo: RepoChecks): string[] {
   const labels: string[] = [];
   if (repo.prTitle)
@@ -54,5 +55,6 @@ export function checkLabels(repo: RepoChecks): string[] {
         : "PR description",
     );
   if (repo.lint) labels.push(`Lint (${repo.lint.tools.join(", ")})`);
+  if (repo.failingTestsComment) labels.push("Failing tests comment");
   return labels;
 }

@@ -705,8 +705,29 @@
     {
       "idx": 100,
       "version": "6",
-      "when": 1796412453315,
-      "tag": "20261204192733_repo_activity",
+      "when": 1796419246135,
+      "tag": "20261204212046_pull_request_test_failures",
+      "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "6",
+      "when": 1796420665180,
+      "tag": "20261204214425_installation_permissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "6",
+      "when": 1796424215600,
+      "tag": "20261204224335_stripe_event",
+      "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "6",
+      "when": 1796425441096,
+      "tag": "20261204230401_repo_activity",
       "breakpoints": true
     }
   ]

@@ -29,6 +29,8 @@ export interface RepoChecks {
   prTitle: { types: string[] } | null;
   prDescription: { minLength: number } | null;
   lint: LintConfig | null;
+  // Whether a failing run posts the comment listing failing tests (on unless the file turns it off).
+  failingTestsComment: boolean;
 }
 
 export interface RepoChecksView {
@@ -167,7 +169,8 @@ export function repoChecksOf(repository: string, config: ConfigResult): RepoChec
       prTitle: null,
       prDescription: null,
       lint: null,
+      failingTestsComment: true,
     };
-  const { path, prTitle, prDescription, lint } = config;
-  return { repository, path, error: null, prTitle, prDescription, lint };
+  const { path, prTitle, prDescription, lint, failingTestsComment } = config;
+  return { repository, path, error: null, prTitle, prDescription, lint, failingTestsComment };
 }
