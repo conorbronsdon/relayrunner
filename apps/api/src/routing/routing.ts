@@ -49,7 +49,7 @@ import type {
 } from "@relayrunner/activity";
 import type { AccountUsage } from "../providers/actions-billing.ts";
 import { minutesCheck, type MinutesSkip, type MinutesUsage } from "./minutes-rule.ts";
-import { context, scalar } from "./pipeline-context.ts";
+import { context, dictionary, scalar } from "./pipeline-context.ts";
 
 export const ROUTE_LABEL_PREFIX = "rr-";
 // 12 lowercase hex characters.
@@ -575,6 +575,10 @@ export interface JobContext extends RelayInputs {
   sha?: string;
   // The relay's `os`, `arch` and `cpus` inputs (relayShape), left out when it sets none.
   shape?: RelayShape;
+  // Whether the run is on the repo's default branch (`github.ref` against the event's
+  // `repository.default_branch`). Only such runs change what the Router page shows a job's relay
+  // asks for, so a branch that edits it can't. Left out when it isn't, or can't be told.
+  onDefaultBranch?: true;
 }
 
 /**
@@ -631,7 +635,21 @@ export function jobContext(contextData: unknown): JobContext | null {
     triggeredBy,
     ...(typeof sha === "string" && /^[0-9a-f]{40}$/i.test(sha) && { sha: sha.toLowerCase() }),
     ...(hasShape(shape) && { shape }),
+    ...(onDefaultBranch(github) && { onDefaultBranch: true as const }),
   };
+}
+
+function onDefaultBranch(github: Map<string, unknown>): boolean {
+  const ref = scalar(github.get("ref"));
+  const branch = scalar(
+    dictionary(dictionary(github.get("event"))?.get("repository"))?.get("default_branch"),
+  );
+  return (
+    typeof ref === "string" &&
+    typeof branch === "string" &&
+    !!branch &&
+    ref === `refs/heads/${branch}`
+  );
 }
 
 // `acme/app/.github/workflows/ci.yml@refs/heads/main` is `.github/workflows/ci.yml`.
@@ -1124,12 +1142,15 @@ const RANK: Record<MoveReason | "setup", number> = {
   unhealthy: 1,
   setup: 2,
 };
-const bySkipRank = (a: SkippedStep, b: SkippedStep) =>
-  RANK[MOVE_REASONS[a.reason] ?? "setup"] - RANK[MOVE_REASONS[b.reason] ?? "setup"];
+// A step the relay doesn't set explains the least: it's only the reason when nothing else is.
+const skipRank = ({ reason }: { reason: SkipReason }) =>
+  reason === "not_configured" ? RANK.setup + 1 : RANK[MOVE_REASONS[reason] ?? "setup"];
+const bySkipRank = (a: { reason: SkipReason }, b: { reason: SkipReason }) =>
+  skipRank(a) - skipRank(b);
 
 /** The skip that matters most for a pick: the one the no-runner reason and its fix lead with. */
-export function topSkipReason(skipped: SkippedStep[]): SkipReason | undefined {
-  return skipped.toSorted(bySkipRank)[0]?.reason;
+export function topSkip<T extends { reason: SkipReason }>(skipped: T[]): T | undefined {
+  return skipped.toSorted(bySkipRank)[0];
 }
 
 /**
@@ -1137,7 +1158,7 @@ export function topSkipReason(skipped: SkippedStep[]): SkipReason | undefined {
  * the Router for everything else (sizes, the runner order, provider access).
  */
 export function noRunnerPage(skipped: SkippedStep[]): "usage" | "runners" | "router" {
-  const [first] = skipped.toSorted(bySkipRank);
+  const first = topSkip(skipped);
   const move = first && MOVE_REASONS[first.reason];
   return move === "limit" ? "usage" : move === "machines" ? "runners" : "router";
 }

@@ -110,6 +110,8 @@ export type Machine = {
      */
     slots?: number;
     running?: number;
+    /** Free and total MB on the disk its runner works on, from a CLI that reports it. */
+    disk?: { freeMb: number; totalMb: number };
   };
 };
 
@@ -299,6 +301,10 @@ export function pauseMachine(id: string) {
     method: "POST",
   });
 }
+
+/** Whether "Try again now" would send a skipped machine a job sooner than its timer. */
+export const canRetryNow = (machine: Machine) =>
+  machine.unhealthy != null && machine.unhealthy.retryAt > Date.now();
 
 /** "Try again now": jobs go to a machine the Router skips for failing jobs in setup. */
 export function clearMachineHealth(id: string) {

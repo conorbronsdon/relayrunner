@@ -342,6 +342,7 @@ async function routeJob(
       installationId: message.installationId,
       repo: message.repository.fullName,
       ...queuedAtOf(message.job.createdAt),
+      ...(workspaceId ? { workspaceId } : {}),
     });
   }
   return { handler: "pick", labels: message.job.labels };

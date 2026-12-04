@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "148ded07-0ec1-4666-b542-a2519d33bb3c",
-  "prevId": "409b94e8-bdf7-46ca-8831-86c18a2890da",
+  "id": "c98377c7-6190-4499-8a7e-0038f77e842c",
+  "prevId": "4e4a0d1b-211d-450a-98a1-72f81e39357c",
   "tables": {
     "account": {
       "name": "account",
@@ -1105,6 +1105,13 @@
         },
         "first": {
           "name": "first",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "pinned": {
+          "name": "pinned",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

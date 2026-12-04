@@ -33,6 +33,7 @@ import { deviceIcon, SelfHostedIcon } from "@/components/device-icon";
 import { medianText, p90Text, plural, type Stat } from "@/lib/job-times";
 import { TONE_LABELS } from "@/lib/runner-filters";
 import {
+  canRetryNow,
   clearMachineHealth,
   machineAccess,
   pauseMachine,
@@ -44,6 +45,7 @@ import {
   type Machine,
   type MachineJob,
 } from "@/lib/machines";
+import { lowDisk } from "@/lib/machine-disk";
 import { capacity } from "@/lib/capacity";
 import { useFlag } from "@/lib/flags";
 import { runnerUpdate } from "@/lib/runner-update";
@@ -641,7 +643,17 @@ export function MachineHealthNote({
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const { unhealthy } = machine;
-  if (!unhealthy) return null;
+  const low = lowDisk(machine);
+  if (!unhealthy)
+    return low === null ? null : (
+      <span
+        className={cn("flex min-w-0 items-center gap-1.5 text-run", className)}
+        title="Jobs fail once it fills up. Free up space on it."
+      >
+        <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+        <span className="truncate">Disk almost full, {low} GB free</span>
+      </span>
+    );
   const retry = async () => {
     setPending(true);
     setFailed(false);
@@ -670,7 +682,7 @@ export function MachineHealthNote({
       >
         {unhealthy.cause === "disk_full" ? "Disk full" : "Jobs failing in setup"}, jobs skip it
       </span>
-      {machine.canRevoke && (
+      {machine.canRevoke && canRetryNow(machine) && (
         <Button
           variant="link"
           size="sm"

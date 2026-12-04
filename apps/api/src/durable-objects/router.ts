@@ -20,7 +20,12 @@ import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import type { QueueEntry } from "@relayrunner/machine-protocol";
 import { GitHubRateLimitError } from "../github/github-api.ts";
-import { appInstallationToken, orgAppSlugs } from "../github/github-app.ts";
+import {
+  appInstallationToken,
+  installationTokenWithExpiry,
+  orgAppSlugs,
+} from "../github/github-app.ts";
+import type { SharedTokenAnswer } from "../github/workspace-token.ts";
 import { userCanReadRepo } from "../github/repos-api.ts";
 import { listRunners, type GitHubRunner, type RunnerScope } from "../github/runners-api.ts";
 import { installationRunnerScope } from "../github/installations.ts";
@@ -46,6 +51,8 @@ import {
   type MachineOutcome,
   type MachineUnhealthy,
 } from "../routing/machine-health.ts";
+import { recordOutcomes } from "../operator/health-issues.ts";
+import { machineIssue } from "../operator/machine-issues.ts";
 
 /** A machine the Router skips, as the Runners page shows it beside the machine's own name. */
 export type UnhealthyMachine = Omit<MachineUnhealthy, "machine">;
@@ -59,7 +66,7 @@ import {
 import { log as baseLog, logDispatch, withLogContext } from "../log.ts";
 import { traced } from "../tracing.ts";
 import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/providers";
-import type { ProviderAccess } from "@relayrunner/activity";
+import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
 import {
   APP_CHECKED,
   APPS_TTL_MS,
@@ -102,7 +109,7 @@ import {
   newRouteId,
   routeIdFromLabels,
   routeLabel,
-  topSkipReason,
+  topSkip,
   unavailableMachines,
   waitingDecision,
   waitingLine,
@@ -236,6 +243,26 @@ export class Router extends DurableObject<Env> {
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
   // GitHub couldn't say.
   private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
+
+  /**
+   * The installation's GitHub token, shared by every pick, takeover and machine job of the
+   * workspace (src/github/workspace-token.ts). Held in this object's memory, never in storage,
+   * and reused until 5 minutes before it expires. A refusal for the App's token limit comes back as
+   * an answer, since an error's class doesn't survive the call.
+   */
+  async installationToken(installationId: number): Promise<SharedTokenAnswer> {
+    try {
+      const { token, expiresAt } = await installationTokenWithExpiry(this.env, installationId);
+      return { token, expiresAt };
+    } catch (error) {
+      if (!(error instanceof GitHubRateLimitError)) throw error;
+      return {
+        rateLimited: true,
+        retryAfter: error.retryAfter,
+        message: error.message,
+      };
+    }
+  }
 
   /**
    * An org's (or repo's) self-hosted runners for the dashboard's Runners and Router pages, reused
@@ -926,12 +953,20 @@ export class Router extends DurableObject<Env> {
     const next = afterJob(state, outcome, Date.now());
     if (next) await this.ctx.storage.put(id, next);
     else await this.ctx.storage.delete(id);
-    if ((next?.trippedAt == null) !== (state?.trippedAt == null))
-      this.log.info(
-        "machine.health_changed",
-        next?.trippedAt == null ? "machine recovered" : "machine skipped for failing jobs in setup",
-        { machineId, healthy: next?.trippedAt == null, cause: next?.cause },
-      );
+    if ((next?.trippedAt == null) === (state?.trippedAt == null)) return;
+    const healthy = next?.trippedAt == null;
+    this.log.info(
+      "machine.health_changed",
+      healthy ? "machine recovered" : "machine skipped for failing jobs in setup",
+      { machineId, healthy, cause: next?.cause },
+    );
+    // Opens (or clears) the issue that emails the workspace's owners and admins
+    // (src/operator/machine-issues.ts).
+    const workspaceId = this.ctx.id?.name;
+    if (workspaceId)
+      await recordOutcomes(createDb(this.env.DB), [
+        machineIssue(workspaceId, machineId, next ? unhealthyCauseText(next) : undefined),
+      ]);
   }
 
   /** The machines the Router skips now, by machine id, for the Runners page. */
@@ -942,9 +977,15 @@ export class Router extends DurableObject<Env> {
     return skipped;
   }
 
-  /** "Try again now": jobs go to the machine again. Its next failure in setup trips it again. */
+  /**
+   * "Try again now": the machine's next job goes as its trial, without waiting for the timer. It
+   * stays listed until a job gets past setup there.
+   */
   async clearMachineHealth(machineId: string): Promise<void> {
-    await this.ctx.storage.delete(MACHINE_HEALTH_KEY + machineId);
+    const id = MACHINE_HEALTH_KEY + machineId;
+    const state = await this.ctx.storage.get<MachineHealth>(id);
+    if (state?.trippedAt != null)
+      await this.ctx.storage.put(id, { ...state, retryAt: Date.now(), trialAt: null });
   }
 
   // A route to a free machine with the job's labels whose sharing takes the job, else why none
@@ -1635,7 +1676,7 @@ function logDecision(job: PickedJob, decision: RouteDecision, decideMs: number) 
       result === "waiting"
         ? "machine_full"
         : result === "no_runner"
-          ? (topSkipReason(decision.skipped) ?? "not_configured")
+          ? (topSkip(decision.skipped)?.reason ?? "not_configured")
           : undefined,
     skipped: decision.skipped.map(({ key, reason }) => `${key}:${reason}`),
     ownOrder: Boolean(decision.ownOrder),
