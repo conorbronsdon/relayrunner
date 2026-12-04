@@ -23,6 +23,8 @@ const API_EVENTS = [
   "http.request_failed",
   // GitHub webhooks (src/ingest/webhook-queue.ts).
   "webhook.dead_lettered",
+  // The CI history archive (src/ingest/archive.ts).
+  "archive.send_failed",
   "webhook.dead_letter_not_archived",
   // The Router (src/durable-objects/router.ts).
   "router.requeued",
@@ -51,6 +53,8 @@ const API_EVENTS = [
   "admin.user_role_changed",
   "admin.workspace_deleted",
   "ai.call",
+  "checks.failing_tests_comment",
+  "checks.failing_tests_failed",
   "checks.pr_files_stopped",
   "checks.pull_request_checked",
   "email.no_binding",
