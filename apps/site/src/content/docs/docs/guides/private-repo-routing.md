@@ -17,9 +17,9 @@ Install Blacksmith's GitHub App for the repo, and put **Blacksmith** before **Gi
 
 Give the relay job `permissions: {}` and pass it no secrets. The relay needs no repository token scopes. Give the checking job only the permissions and secrets its steps need.
 
-Like any runner that takes a job, the gateway receives the relay's event payload and Actions runtime token. With the default cache permissions, a pull request's runtime token can read and write caches for the run's ref and read the base branch's caches. These permissions are separate from `GITHUB_TOKEN` scopes. See GitHub's [cache access restrictions](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache).
+When the gateway claims a relay job, it receives what any runner receives for that job: the event payload, the job's `GITHUB_TOKEN` and its Actions runtime token. The gateway uses the runtime token to report the relay's answer, and the `GITHUB_TOKEN` only to read the commit for [optimized checks](/docs/concepts/optimized-checks). It keeps both in memory for the job and doesn't use the Actions cache.
 
-Run the relay only on pull requests, and avoid restoring caches in the jobs it routes, including caches restored by setup actions.
+The runtime token can still reach the cache: on a pull request it can read the base branch's caches and read or write caches scoped to the pull request's merge ref. See GitHub's [cache access restrictions](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache). If you'd rather not extend that trust, run the relay only on pull requests and don't restore caches in the jobs it routes, including caches that setup actions restore.
 
 ## 3. Keep the required check running
 
@@ -62,7 +62,7 @@ jobs:
       - run: npm test
 ```
 
-The `runs-on` expression accepts the expected Blacksmith label and falls back to `ubuntu-latest` for any other answer, including an empty output. Draft pull requests and manual runs skip the relay and use GitHub directly.
+The `runs-on` expression accepts the expected Blacksmith label and falls back to `ubuntu-latest` for any other answer, including an empty output. Draft pull requests and manual runs skip the relay, and the check runs on `ubuntu-latest`. To trust another provider, add its label to the relay's inputs and to this expression.
 
 The check's `if` includes `!cancelled()` and doesn't read `needs.relay`, so GitHub runs it even when the relay fails or is skipped. Make `check` your required check. GitHub [reports a skipped job as successful](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions), so skipping a required check could let a pull request merge without running its checks.
 
