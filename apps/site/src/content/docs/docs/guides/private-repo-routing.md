@@ -1,6 +1,6 @@
 ---
 title: Route jobs in private repositories safely
-description: Choose trusted runner labels, limit the relay's permissions, and keep required checks running when routing fails in a private repository.
+description: Choose trusted runner labels, limit the relay's permissions, and keep required checks running when a relay fails in a private repository.
 sidebar:
   label: Private repositories
 ---
