@@ -1,3 +1,4 @@
+import type { RatePrices } from "@relayrunner/providers";
 import type { CatalogProvider } from "@relayrunner/providers/catalog";
 import type { PriceCheckStatus, ProviderFields } from "@/lib/admin";
 import { api } from "@/lib/api";
@@ -7,6 +8,8 @@ export type ProviderAccount = {
   provider: CatalogProvider;
   /** The price check's last run for it, or null before the first. */
   check: Omit<PriceCheckStatus, "provider"> | null;
+  /** Its rates, each with every price it has had or will have, oldest first. */
+  prices: RatePrices[];
   /** Prices the check found that wait for an operator, such as a change of more than 2x. */
   waiting: { rate: string; usd: number; from: string }[];
 };
@@ -17,18 +20,24 @@ export type ListingFields = Pick<
   "summary" | "setup" | "dashboardUrl" | "docsUrl" | "logoUrl" | "priceUrl"
 >;
 
+// The web app can deploy (or preview) before the API that answers with `prices`, so it starts empty.
+async function account(path: string, init?: RequestInit): Promise<ProviderAccount> {
+  const body = await api<Omit<ProviderAccount, "prices"> & { prices?: RatePrices[] }>(path, init);
+  return { ...body, prices: body.prices ?? [] };
+}
+
 export function getProviderAccount() {
-  return api<ProviderAccount>("/provider-account");
+  return account("/provider-account");
 }
 
 export function saveListing(fields: ListingFields) {
-  return api<ProviderAccount>("/provider-account", { method: "PUT", body: JSON.stringify(fields) });
+  return account("/provider-account", { method: "PUT", body: JSON.stringify(fields) });
 }
 
 export function hideListing() {
-  return api<ProviderAccount>("/provider-account/hide", { method: "POST" });
+  return account("/provider-account/hide", { method: "POST" });
 }
 
 export function checkPriceFile() {
-  return api<ProviderAccount>("/provider-account/check", { method: "POST" });
+  return account("/provider-account/check", { method: "POST" });
 }
