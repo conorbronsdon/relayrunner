@@ -20,8 +20,10 @@ import { canManage } from "@/lib/roles";
 
 // The listing of the runner provider this workspace speaks for: what the Providers page and its
 // own page say about it, and whether it's listed. The price file is on Pricing.
-export const Route = createFileRoute("/_authed/_workspace/provider/listing")({
-  loader: (): Promise<ProviderAccount> => getProviderAccount(),
+export const Route = createFileRoute("/_authed/_workspace/provider/$provider/listing")({
+  loader: ({ context }): Promise<ProviderAccount> => getProviderAccount(context.consoleApi),
+  // Another provider's console starts fresh, rather than keeping the last one's form.
+  remountDeps: ({ params }) => params,
   component: ListingPage,
 });
 
@@ -35,9 +37,9 @@ const fieldsOf = ({ provider }: ProviderAccount): ListingFields => ({
 });
 
 function ListingPage() {
-  const { current } = Route.useRouteContext();
+  const { current, operatorConsole } = Route.useRouteContext();
   const [account, setAccount] = useState<ProviderAccount>(Route.useLoaderData());
-  const manager = canManage(current.role);
+  const manager = operatorConsole || canManage(current.role);
   const { provider } = account;
 
   // Shows what the API kept, and names the provider the new way everywhere at once.
@@ -79,6 +81,7 @@ const LINKS = [
 ] as const;
 
 function DetailsSection({ account, manager, onChange }: SectionProps) {
+  const { consoleApi } = Route.useRouteContext();
   const { pending, notice, run } = useAccountAction(onChange);
   const { provider } = account;
   const [fields, setFields] = useState(() => fieldsOf(account));
@@ -97,7 +100,7 @@ function DetailsSection({ account, manager, onChange }: SectionProps) {
     event.preventDefault();
     void run(
       // The price file is Pricing's to change, so it goes back as saved.
-      () => saveListing({ ...fields, priceUrl: saved.priceUrl }),
+      () => saveListing(consoleApi, { ...fields, priceUrl: saved.priceUrl }),
       (next) => {
         setFields(fieldsOf(next));
         return { ok: true, text: "Saved." };
@@ -150,6 +153,7 @@ function DetailsSection({ account, manager, onChange }: SectionProps) {
 }
 
 function VisibilitySection({ account, manager, onChange }: SectionProps) {
+  const { consoleApi } = Route.useRouteContext();
   const { pending, notice, run } = useAccountAction(onChange);
   const { provider } = account;
   const live = provider.status === "live";
@@ -161,7 +165,10 @@ function VisibilitySection({ account, manager, onChange }: SectionProps) {
       )
     )
       return;
-    void run(hideListing, () => ({ ok: true, text: "Hidden." }));
+    void run(
+      () => hideListing(consoleApi),
+      () => ({ ok: true, text: "Hidden." }),
+    );
   };
 
   return (
