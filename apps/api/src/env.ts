@@ -106,6 +106,9 @@ export interface Env extends AccessEnv {
   BETTER_AUTH_URL: string;
   // The MCP server's URL (apps/agents): the audience agent access tokens are issued for.
   AGENTS_MCP_URL: string;
+  // The operator MCP server's URL (apps/ops): a second OAuth resource, whose tokens only operators
+  // get and only /api/ops accepts (auth/ops-auth.ts). Unset: no ops tokens, and /api/ops answers 404.
+  OPS_MCP_URL?: string;
   BETTER_AUTH_SECRET: string;
   // Comma-separated origin patterns of dashboard previews allowed to sign in (see auth.ts).
   PREVIEW_ORIGINS?: string;
