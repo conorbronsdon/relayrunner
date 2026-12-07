@@ -79,6 +79,7 @@ import {
 import { AppError } from "@relayrunner/errors";
 import type { Machine } from "@/lib/machines";
 import { providerInfo } from "@/lib/provider-catalog";
+import { Seal } from "@/components/provider-trust";
 import { previewRoute, type StepVerdict } from "@/lib/route-preview";
 import { saveRunnerOrder } from "@/lib/runner-order";
 import { cn } from "@/lib/utils";
@@ -410,7 +411,11 @@ function AddItem({
       className="grid grid-cols-[auto_1fr] items-start gap-x-2.5 gap-y-0.5"
     >
       <ProviderMark provider={runner} className="row-span-2 mt-0.5" />
-      <span>{label}</span>
+      <span className="flex items-center gap-1.5">
+        {label}
+        {/* A menu has no room for the seal's card; the provider's page has it. */}
+        {providerInfo(runner).trust === "verified" && <Seal className="size-3.5" />}
+      </span>
       <span className="text-xs text-muted-foreground">{note}</span>
     </DropdownMenuItem>
   );
