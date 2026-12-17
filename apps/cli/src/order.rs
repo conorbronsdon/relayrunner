@@ -395,6 +395,10 @@ fn changes_off(workspace: &Granted) -> Error {
 
 pub fn command(rest: &[String]) -> Result<(), Error> {
     let args = Args::parse(rest)?;
+    if args.json {
+        // Sign-in and other prose go to stderr, so stdout carries only the JSON.
+        ui::use_stderr();
+    }
     let (mut session, chosen) = agent_auth::workspace_session(args.workspace.as_deref())?;
     if args.action != Action::Show && !chosen.can_write {
         return Err(changes_off(&chosen));
