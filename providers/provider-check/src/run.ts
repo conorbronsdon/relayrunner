@@ -1,7 +1,6 @@
 // Runs every rule against one provider, in order, and returns the report.
 import { type Answer, Client, describe, isObject } from "./client.ts";
 import {
-  DECIMAL,
   END_REASONS,
   ERROR_STATUS,
   OUTCOMES,
@@ -9,12 +8,13 @@ import {
   RFC3339,
   START_BUDGET_MS,
   TERMINAL,
+  UNIT_SECONDS,
   newCustomer,
   newLeaseId,
 } from "./contract.ts";
 import { type ApiFacts, pickRow, readApi, readRows, type Row } from "./prices.ts";
 import { fail, type Report, type RuleResult, skip, Verdict, warn } from "./report.ts";
-import { checkUsage, type RateLine } from "./usage.ts";
+import { checkUsage } from "./usage.ts";
 import { runJob } from "./job.ts";
 import { type Context, expectError, leaseProblems, type Options, startBody } from "./context.ts";
 
@@ -35,34 +35,21 @@ function fits(row: Row, shape: Record<string, unknown>): boolean {
 }
 
 /** A row's price for one second of its unit, to compare rows priced per hour and per second. */
-const perSecond = (row: Row) => Number(row.priceUsd) / (row.unit.endsWith("_hour") ? 3600 : 1);
+const perSecond = (row: Row) => Number(row.priceUsd) / (UNIT_SECONDS[row.unit] ?? 1);
 
-/** Problems with a 202's rates: each must be the cheapest routed machine row that fits the shape. */
-function rateProblems(rates: unknown, routed: Row[], shape: Record<string, unknown>): string[] {
-  if (!Array.isArray(rates) || rates.length === 0) return ["rates must be a non-empty list"];
+/** The row RelayRunner prices a lease at: the cheapest routed machine row that fits the shape. */
+function cheapestFit(routed: Row[], shape: Record<string, unknown>): Row | null {
   const fitting = routed.filter((r) => r.item === "machine" && fits(r, shape));
-  const least = Math.min(...fitting.map(perSecond));
-  const cheapest = fitting.filter((r) => perSecond(r) === least).map((r) => r.rate);
-  return rates.flatMap((line, i) => {
-    if (!isObject(line)) return [`rates[${i}] isn't an object`];
-    const row = routed.find((r) => r.item === line.item && r.rate === line.rate);
-    const problems: string[] = [];
-    if (!row)
-      problems.push(`rates[${i}] ${line.item}/${line.rate} isn't a routed row of your price file`);
-    else if (!fits(row, shape))
-      problems.push(`rates[${i}] ${line.rate}'s shape doesn't fit the shape sent`);
-    else if (!cheapest.includes(row.rate))
-      problems.push(
-        `rates[${i}] ${line.rate} isn't your cheapest row that fits (${cheapest.join(" or ")})`,
-      );
-    if (typeof line.allocated !== "string" || !DECIMAL.test(line.allocated))
-      problems.push(`rates[${i}].allocated must be a decimal string`);
-    return problems;
-  });
+  if (fitting.length === 0) return null;
+  return fitting.reduce((best, r) =>
+    perSecond(r) < perSecond(best) || (perSecond(r) === perSecond(best) && r.rate < best.rate)
+      ? r
+      : best,
+  );
 }
 
 export async function run(options: Options): Promise<Report> {
-  const base = options.base.replace(/\/+$/, "").replace(/\/v1$/, "");
+  const base = options.base.replace(/\/+$/, "");
   const now = options.now ?? Date.now;
   const results: RuleResult[] = [];
   const ctx: Context = {
@@ -147,19 +134,19 @@ export async function run(options: Options): Promise<Report> {
   });
 
   // Auth and lookups. These use lease ids nobody has started.
-  await ctx.rule("AU1", "No key → 401 unauthenticated", "conventions", async () => {
+  await ctx.rule("AU1", "No key → 401 unauthenticated", "introduction", async () => {
     expectError(
       await client.call("GET", `/runners/${newLeaseId()}`, { key: null }),
       "unauthenticated",
     );
   });
-  await ctx.rule("AU2", "Wrong key → 401 unauthenticated", "conventions", async () => {
+  await ctx.rule("AU2", "Wrong key → 401 unauthenticated", "introduction", async () => {
     expectError(
       await client.call("GET", `/runners/${newLeaseId()}`, { key: "provider-check-wrong-key" }),
       "unauthenticated",
     );
   });
-  await ctx.rule("GT1", "Unknown lease → 404 not_found", "get-a-runners-status", async () => {
+  await ctx.rule("GT1", "Unknown lease → 404 not_found", "getrunner", async () => {
     expectError(await client.call("GET", `/runners/${newLeaseId()}`), "not_found");
   });
 
@@ -170,36 +157,31 @@ export async function run(options: Options): Promise<Report> {
     await stopIfStarted(answer, leaseId);
     expectError(answer, code);
   };
-  await ctx.rule("VA1", "Malformed lease_id → 400 invalid_request", "conventions", async () => {
+  await ctx.rule("VA1", "Malformed lease_id → 400 invalid_request", "introduction", async () => {
     const body = startBody(ctx, row, facts);
     await badStart({ ...body, lease_id: "lse-NOT-A-LEASE" }, "invalid_request");
   });
-  await ctx.rule("VA2", "Unknown request field → 400 invalid_request", "conventions", async () => {
+  await ctx.rule("VA2", "Unknown request field → 400 invalid_request", "introduction", async () => {
     await badStart(
       { ...startBody(ctx, row, facts), x_provider_check_unknown: true },
       "invalid_request",
     );
   });
-  await ctx.rule("VA3", "Shape you don't offer → 422 unsupported", "start-a-runner", async () => {
+  await ctx.rule("VA3", "Shape you don't offer → 422 unsupported", "startrunner", async () => {
     const body = startBody(ctx, row, facts);
     await badStart({ ...body, shape: { ...body.shape, os: "plan9" } }, "unsupported");
   });
-  await ctx.rule(
-    "VA4",
-    "Shape bigger than any row → 422 unsupported",
-    "start-a-runner",
-    async () => {
-      const most = Math.max(0, ...routed.map((r) => r.shape.cpus ?? 0));
-      await badStart(startBody(ctx, row, facts, { cpus: most + 1024 }), "unsupported");
-    },
-  );
+  await ctx.rule("VA4", "Shape bigger than any row → 422 unsupported", "startrunner", async () => {
+    const most = Math.max(0, ...routed.map((r) => r.shape.cpus ?? 0));
+    await badStart(startBody(ctx, row, facts, { cpus: most + 1024 }), "unsupported");
+  });
 
   // Cancel before start: a tombstone.
   const tombstone = newLeaseId();
   const tombstoned = await ctx.rule(
     "CN1",
     "DELETE of an unseen lease → 200 cancelled",
-    "cancel",
+    "cancelrunner",
     async () => {
       ctx.leases.push(tombstone);
       const answer = await client.call("DELETE", `/runners/${tombstone}?reason=not_needed`);
@@ -216,7 +198,7 @@ export async function run(options: Options): Promise<Report> {
   await ctx.rule(
     "CN2",
     "Tombstone reads back cancelled, usage final with no lines",
-    "cancel",
+    "cancelrunner",
     async () => {
       needsTombstone();
       const status = await client.call("GET", `/runners/${tombstone}`);
@@ -236,7 +218,7 @@ export async function run(options: Options): Promise<Report> {
   await ctx.rule(
     "CN3",
     "Start after the tombstone → 409 lease_cancelled",
-    "start-a-runner",
+    "startrunner",
     async () => {
       needsTombstone();
       const body = startBody(ctx, row, facts, { leaseId: tombstone });
@@ -245,22 +227,27 @@ export async function run(options: Options): Promise<Report> {
       expectError(answer, "conflict", "lease_cancelled");
     },
   );
-  await ctx.rule("CN4", "Second DELETE → 200, still cancelled", "cancel", async () => {
+  await ctx.rule("CN4", "Second DELETE → 200, still cancelled", "cancelrunner", async () => {
     needsTombstone();
     const again = await client.call("DELETE", `/runners/${tombstone}?reason=not_needed`);
     if (again.status !== 200 || (again.body as { status?: string })?.status !== "cancelled")
       fail(`expected 200 cancelled, ${describe(again)}`);
   });
-  await ctx.rule("CN5", "Unknown cancel reason → treated as not_needed", "cancel", async () => {
-    const leaseId = newLeaseId();
-    ctx.leases.push(leaseId);
-    const answer = await client.call(
-      "DELETE",
-      `/runners/${leaseId}?reason=provider_check_future_reason`,
-    );
-    if (answer.status !== 200 || (answer.body as { status?: string })?.status !== "cancelled")
-      fail(`expected 200 cancelled, ${describe(answer)}`);
-  });
+  await ctx.rule(
+    "CN5",
+    "Unknown cancel reason → treated as not_needed",
+    "cancelrunner",
+    async () => {
+      const leaseId = newLeaseId();
+      ctx.leases.push(leaseId);
+      const answer = await client.call(
+        "DELETE",
+        `/runners/${leaseId}?reason=provider_check_future_reason`,
+      );
+      if (answer.status !== 200 || (answer.body as { status?: string })?.status !== "cancelled")
+        fail(`expected 200 cancelled, ${describe(answer)}`);
+    },
+  );
 
   // One real start, with a JIT config no runner can register with, cancelled at once.
   if (options.noStart) {
@@ -268,7 +255,7 @@ export async function run(options: Options): Promise<Report> {
       ["ST1", "Start → 202 within 10 s"],
       ["US1", "Usage"],
     ])
-      results.push({ id, title, outcome: "skip", detail: "--no-start", doc: "start-a-runner" });
+      results.push({ id, title, outcome: "skip", detail: "--no-start", doc: "startrunner" });
   } else {
     await startAndCancel(ctx, row, facts, routed);
   }
@@ -281,12 +268,12 @@ export async function run(options: Options): Promise<Report> {
       title: "Real job",
       outcome: "skip",
       detail: "pass --repo owner/name to run one",
-      doc: "start-a-runner",
+      doc: "startrunner",
     });
   }
 
   // Across the whole run.
-  await ctx.rule("ER1", "Every error body has the v1 shape", "errors", () => {
+  await ctx.rule("ER1", "Every error body has the v1 shape", "introduction", () => {
     const problems = client.seen
       .filter((answer) => answer.status >= 400)
       .flatMap((answer) => {
@@ -306,7 +293,7 @@ export async function run(options: Options): Promise<Report> {
       });
     if (problems.length) fail([...new Set(problems)].join("\n       "));
   });
-  await ctx.rule("SE1", "No answer sends a JIT config back", "conventions", () => {
+  await ctx.rule("SE1", "No answer sends a JIT config back", "introduction", () => {
     const leaked = client.seen.filter((answer) =>
       ctx.secrets.some((secret) => answer.text.includes(secret)),
     );
@@ -331,14 +318,14 @@ async function startAndCancel(
       title: "Start → 202 within 10 s",
       outcome: "skip",
       detail: "no routed price row to start at",
-      doc: "start-a-runner",
+      doc: "startrunner",
     });
     return;
   }
   const body = startBody(ctx, row, facts);
   const leaseId = body.lease_id;
   let accepted: Record<string, unknown> | null = null;
-  await ctx.rule("ST1", "Start → 202 within 10 s", "start-a-runner", async () => {
+  await ctx.rule("ST1", "Start → 202 within 10 s", "startrunner", async () => {
     const answer = await client.call("POST", "/runners", { body, idempotencyKey: leaseId });
     if (answer.status >= 200 && answer.status < 300) ctx.leases.push(leaseId);
     if (answer.status !== 202) fail(`expected 202, ${describe(answer)}`);
@@ -352,7 +339,6 @@ async function startAndCancel(
     if (typeof accepted!.provider_ref !== "string") problems.push("no provider_ref");
     if (!RFC3339.test(String(accepted!.accepted_at)))
       problems.push("accepted_at isn't an RFC 3339 UTC time");
-    problems.push(...rateProblems(accepted!.rates, routed, body.shape));
     if (problems.length) fail(problems.join("; "));
     if (answer.ms > START_BUDGET_MS) fail(`answered in ${answer.ms} ms`);
   });
@@ -362,45 +348,37 @@ async function startAndCancel(
       title: "Remaining start and usage rules",
       outcome: "skip",
       detail: "ST1 got no 202",
-      doc: "start-a-runner",
+      doc: "startrunner",
     });
     return;
   }
   const first = accepted as Record<string, unknown>;
-  await ctx.rule("ST2", "Same start again → the same 202", "start-a-runner", async () => {
+  await ctx.rule("ST2", "Same start again → the same 202", "startrunner", async () => {
     const again = await client.call("POST", "/runners", { body, idempotencyKey: leaseId });
     if (again.status !== 202) fail(`expected 202, ${describe(again)}`);
     const b = again.body as Record<string, unknown>;
     for (const key of ["lease_id", "customer", "provider_ref", "accepted_at"])
       if (b?.[key] !== first[key])
         fail(`${key} changed: ${JSON.stringify(first[key])} → ${JSON.stringify(b?.[key])}`);
-    if (JSON.stringify(b.rates) !== JSON.stringify(first.rates)) fail("rates changed");
   });
-  await ctx.rule(
-    "ST3",
-    "Same lease, different body → 409 key_reused",
-    "start-a-runner",
-    async () => {
-      const other = { ...body, max_runtime_seconds: body.max_runtime_seconds - 1 };
-      expectError(
-        await client.call("POST", "/runners", { body: other, idempotencyKey: leaseId }),
-        "conflict",
-        "key_reused",
-      );
-    },
-  );
-  await ctx.rule("ST4", "Status reads back the lease", "get-a-runners-status", async () => {
+  await ctx.rule("ST3", "Same lease, different body → 409 key_reused", "startrunner", async () => {
+    const other = { ...body, max_runtime_seconds: body.max_runtime_seconds - 1 };
+    expectError(
+      await client.call("POST", "/runners", { body: other, idempotencyKey: leaseId }),
+      "conflict",
+      "key_reused",
+    );
+  });
+  await ctx.rule("ST4", "Status reads back the lease", "getrunner", async () => {
     const answer = await client.call("GET", `/runners/${leaseId}`);
     if (answer.status !== 200) fail(`expected 200, ${describe(answer)}`);
     const problems = leaseProblems(answer.body, leaseId);
     const b = answer.body as Record<string, unknown>;
     if (b?.customer !== ctx.customer) problems.push("customer isn't the one sent");
-    if (JSON.stringify(b?.rates) !== JSON.stringify(first.rates))
-      problems.push("rates differ from the 202's");
     if (problems.length) fail(problems.join("; "));
   });
   let cancelledAt = ctx.now();
-  await ctx.rule("ST5", "Cancel → 200 and a final status", "cancel", async () => {
+  await ctx.rule("ST5", "Cancel → 200 and a final status", "cancelrunner", async () => {
     cancelledAt = ctx.now();
     const answer = await client.call("DELETE", `/runners/${leaseId}?reason=not_online`);
     if (answer.status !== 200) fail(`expected 200, ${describe(answer)}`);
@@ -429,10 +407,9 @@ async function startAndCancel(
   await checkUsage(ctx, {
     prefix: "US",
     leaseId,
-    rates: first.rates as RateLine[],
     acceptedAt: Date.parse(String(first.accepted_at)),
     endRef: cancelledAt,
-    row,
+    row: cheapestFit(routed, body.shape) ?? row,
     facts,
     maxRuntimeSeconds: body.max_runtime_seconds,
   });

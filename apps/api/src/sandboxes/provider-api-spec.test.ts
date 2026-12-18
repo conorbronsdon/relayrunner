@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
-import { parsePriceFile, priceFileApi } from "@relayrunner/providers";
+import { parsePriceFile, priceFileApi, priceFileLeaseRows } from "@relayrunner/providers";
 import { describe, expect, it } from "vitest";
 import { finalUsage } from "../receipts.ts";
 import type { SandboxSpec } from "./adapter.ts";
@@ -99,16 +99,8 @@ describe("Provider API v1 OpenAPI file", () => {
   });
 
   it("shows answers our client reads the way the guide says", () => {
-    const accepted = startOutcome(202, example("POST /runners 202"), [
-      "example-4vcpu-ubuntu-2404",
-      "example-8vcpu-ubuntu-2404",
-    ]);
-    expect(accepted).toMatchObject({
-      ok: true,
-      rate: "example-4vcpu-ubuntu-2404",
-      allocated: "1",
-      providerRef: "vm-8812",
-    });
+    const accepted = startOutcome(202, example("POST /runners 202"));
+    expect(accepted).toMatchObject({ ok: true, providerRef: "vm-8812" });
 
     const usage = finalUsage(
       example("GET /runners/{lease_id}/usage 200") as RunnerUsage,
@@ -141,8 +133,8 @@ describe("runner price file schema", () => {
         rate: "mock-2vcpu-linux",
         item: "machine",
         basis: "fixed",
-        unit: "machine_hour",
-        price_usd: "0.216",
+        unit: "machine_minute",
+        price_usd: "0.0036",
         shape: {
           os: "linux",
           arch: "x64",
@@ -157,14 +149,12 @@ describe("runner price file schema", () => {
   };
 
   it("accepts the files we parse, in both versions", () => {
-    // A version 1 file names the provider's known rates, so it's read as one we list.
-    for (const [provider, file] of [
-      ["blacksmith", v1],
-      ["mock", v2],
-    ] as const) {
+    // A version 1 file names the provider's known rates, so it's read as one we list. A version 2
+    // file prices Provider API leases on its own.
+    for (const file of [v1, v2])
       expect(checkPrices(file), ajv.errorsText(checkPrices.errors)).toBe(true);
-      expect(parsePriceFile(provider, JSON.stringify(file)).length).toBeGreaterThan(0);
-    }
+    expect(parsePriceFile("blacksmith", JSON.stringify(v1)).length).toBeGreaterThan(0);
+    expect(priceFileLeaseRows(JSON.stringify(v2), "2026-12-17")).toHaveLength(1);
     expect(priceFileApi(JSON.stringify(v2))).toMatchObject({
       specVersion: "1.0",
       finalWithinSeconds: 60,
@@ -187,7 +177,7 @@ describe("runner price file schema", () => {
       { ...v1, prices: [{ ...v1.prices[0], usd_per_minute: 0.002 }] },
       { ...v2, api: { spec_version: "2.0" } },
       { ...v2, api: { spec_version: "1.0", usage_final_within_seconds: 90_000 } },
-      { ...v2, prices: [{ ...v2.prices[0], price_usd: 0.216 }] },
+      { ...v2, prices: [{ ...v2.prices[0], price_usd: 0.0036 }] },
     ];
     for (const file of bad) expect(checkPrices(file), JSON.stringify(file)).toBe(false);
   });

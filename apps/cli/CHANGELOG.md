@@ -1,5 +1,17 @@
 # relayrunner
 
+## 0.38.1
+
+### Patch Changes
+
+- ec23b78: Isolated jobs on Linux can use the repo's tool caches when `relayrunner connect` runs with a strict umask, such as a systemd service with `UMask=0077`. Each repo's cache folder now lets the job's runner user in, so setup no longer fails until you pass `--no-cache`.
+
+## 0.38.0
+
+### Minor Changes
+
+- b38e378: `relayrunner order --router NAME` reads a router config, `order set --router NAME` adds or replaces one, and `order remove --router NAME` deletes it. The workspace's order lists its router configs.
+
 ## 0.37.0
 
 ### Minor Changes

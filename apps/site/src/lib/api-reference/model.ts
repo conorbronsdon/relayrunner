@@ -92,7 +92,14 @@ const flatten = (doc: Json, raw: Json): { schema: Json; nullable: boolean } => {
       const parts = schema[key].map((p: Json) => deref(doc, p));
       const real = parts.filter((p: Json) => p.type !== "null");
       if (real.length < parts.length) nullable = true;
-      if (real.length === 1) {
+      // An open enum, `anyOf: [{ enum }, { type: "string" }]`: the known values of a set a minor
+      // version can add to. Shown as an enum, like a closed one.
+      const known = real.find((p: Json) => Array.isArray(p.enum));
+      const other = real.find((p: Json) => p !== known);
+      if (real.length === 2 && known && other?.type === "string" && !other.enum && !other.const) {
+        const { [key]: _, ...rest } = schema;
+        schema = { type: "string", ...known, ...rest };
+      } else if (real.length === 1) {
         const { [key]: _, ...rest } = schema;
         schema = { ...real[0], ...rest };
       }
@@ -128,6 +135,7 @@ const typeName = (doc: Json, raw: Json): string => {
     t = `array of ${item.type === "object" || !item.type ? "objects" : `${item.type}s`}`;
   } else if (Array.isArray(schema.type)) t = schema.type.join(" or ");
   else if (schema.enum) t = "enum";
+  else if (schema.const !== undefined && !schema.type) t = typeof schema.const;
   else t = schema.type ?? (schema.properties ? "object" : schema.anyOf ? "one of" : "any");
   if (schema.format && typeof t === "string" && !t.startsWith("array"))
     t = `${t} (${schema.format})`;
@@ -209,6 +217,19 @@ export interface Options {
   models?: Record<string, string>;
   /** Header lines every example request carries. */
   headers?: string[];
+  /**
+   * Objects that no endpoint returns but the API still defines, such as a file the provider
+   * publishes, each shown as a resource of its own after the others. `schema` points into `doc`,
+   * a JSON Schema of their own, such as `#/$defs/version2`.
+   */
+  objects?: {
+    name: string;
+    object: string;
+    description?: string;
+    doc: Json;
+    schema: string;
+    example: Json;
+  }[];
 }
 
 export const buildReference = (doc: Json, options: Options = {}): Reference => {
@@ -345,6 +366,24 @@ export const buildReference = (doc: Json, options: Options = {}): Reference => {
         endpoints: byTag.get(t.name) ?? [],
       };
     });
+
+  for (const o of options.objects ?? []) {
+    const id = slug(o.name);
+    const raw = deref(o.doc, { $ref: o.schema });
+    resources.push({
+      id,
+      name: o.name,
+      description: o.description,
+      model: {
+        id: `${id}-object`,
+        name: o.object,
+        description: raw.description,
+        fields: fieldsOf(o.doc, raw),
+        example: json(o.example),
+      },
+      endpoints: [],
+    });
+  }
 
   return {
     title: doc.info?.title ?? "API reference",

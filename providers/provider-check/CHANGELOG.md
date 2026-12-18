@@ -1,5 +1,18 @@
 # @relayrunner/provider-check
 
+## 0.4.0
+
+### Minor Changes
+
+- cc31a57: `--base` is used as given: the check no longer adds `/v1`. Pass your full base URL, such as `https://api.example.dev/v1`.
+- 2b8b2ac: Price file rows price a machine a minute (`machine_minute`) or a second (`machine_second`); hour units are gone. `minimum_seconds` and `increment_seconds` are optional and default to 0 and 1, per second with no minimum.
+
+## 0.3.0
+
+### Minor Changes
+
+- fa927c2: Stop checking `rates`: the 202, a runner's status and usage lines no longer carry a rate. Usage lines are `item` + `quantity` + `unit`, and the bound check prices the lease at your cheapest machine row that fits the shape, as RelayRunner does.
+
 ## 0.2.0
 
 ### Minor Changes
